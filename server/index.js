@@ -44,7 +44,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store')
   next()
 })
-app.use('/api/auth/login', rateLimit({
+app.use('/api/session/login', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   standardHeaders: 'draft-8',
@@ -184,7 +184,7 @@ app.get('/api/health', async (_req, res, next) => {
   }
 })
 
-app.post('/api/auth/login', sameOrigin, async (req, res, next) => {
+app.post('/api/session/login', sameOrigin, async (req, res, next) => {
   try {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
     const password = typeof req.body?.password === 'string' ? req.body.password : ''
@@ -207,7 +207,7 @@ app.post('/api/auth/login', sameOrigin, async (req, res, next) => {
   }
 })
 
-app.get('/api/auth/me', sameOrigin, async (req, res, next) => {
+app.get('/api/session/me', sameOrigin, async (req, res, next) => {
   try {
     const token = readCookie(req, sessionCookie)
     if (!token) return res.json({ user: null })
@@ -225,7 +225,7 @@ app.get('/api/auth/me', sameOrigin, async (req, res, next) => {
   }
 })
 
-app.post('/api/auth/logout', sameOrigin, async (req, res, next) => {
+app.post('/api/session/logout', sameOrigin, async (req, res, next) => {
   try {
     const token = readCookie(req, sessionCookie)
     if (token) await pool.query('DELETE FROM app_sessions WHERE token_hash = $1', [sha256(token)])

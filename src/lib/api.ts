@@ -52,19 +52,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function getCurrentUser(): Promise<User | null> {
-  const { user } = await request<{ user: User | null }>('/api/auth/me')
+  const { user } = await request<{ user: User | null }>('/api/session/me')
   return user
 }
 
 export function signIn(email: string, password: string): Promise<User> {
-  return request<User>('/api/auth/login', {
+  return request<User>('/api/session/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   })
 }
 
 export async function signOut(): Promise<void> {
-  await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })
+  await request<{ ok: boolean }>('/api/session/logout', { method: 'POST' })
 }
 
 export async function loadTransactions(_userId?: string): Promise<ExpenseTransaction[]> {
