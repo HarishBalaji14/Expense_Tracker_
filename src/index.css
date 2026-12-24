@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #17211d;
+  background: #f5f4ef;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+
+.pvtUi { font-family: inherit !important; color: #33423b !important; }
+.pvtUi select, .pvtUi input { border: 1px solid #dfe5df !important; border-radius: 6px !important; padding: 5px !important; }
+.pvtTable { font-size: 12px !important; }
+.pvtTable th, .pvtTable td { border-color: #e6e9e3 !important; padding: 7px !important; }
