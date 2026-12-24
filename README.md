@@ -50,6 +50,34 @@ Requirements: Docker Desktop (or Docker Engine with the Compose plugin) and Node
 
 To stop the app while preserving data, run `docker compose down`. The named PostgreSQL volume persists across container rebuilds and restarts. Do not use `docker compose down -v` unless you deliberately want to permanently delete the database volume.
 
+## Deploy to Vercel
+
+The Vercel setup serves the Vite build as static assets and maps `/api/*` to an Express serverless function in `api/[...path].js`. It requires an external PostgreSQL database; Vercel does not run this repository's Compose database or preserve data in a function's local filesystem. Use the database provider's pooled connection string where available and ensure it requires TLS.
+
+1. In Vercel, open the existing project and confirm its Root Directory is the repository root. The included `vercel.json` sets `npm run build` and `dist` as the output directory.
+2. Provision PostgreSQL with a provider such as Neon or another managed PostgreSQL service. Do not use a local Docker database URL or an ephemeral file database.
+3. Initialize the hosted database from this repository's root using an administrative connection string and a separate strong password for the restricted application role. In PowerShell, set the passwords in the current terminal session and run:
+
+   ```powershell
+   $env:APP_DB_PASSWORD = "use-a-unique-long-random-password"
+   $env:DATABASE_URL = "postgresql://admin-user:admin-password@db-host/database?sslmode=require"
+   psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f .\db\init.sql
+   Remove-Item Env:APP_DB_PASSWORD
+   Remove-Item Env:DATABASE_URL
+   ```
+
+   This executes the schema and creates `paisa_app`; it does not copy data from your local Docker database. Keep the administrative URL private. If your provider does not allow creating roles, follow its instructions to create a least-privileged app role and apply the schema/grants using the provider's SQL console.
+4. In Vercel Project Settings → Environment Variables, set:
+   - `DATABASE_URL`: the TLS-enabled connection URL for the database role the app should use (`paisa_app` when initialization above succeeds). Prefer the provider's pooled URL for serverless deployments.
+   - `OWNER_EMAIL`: your sign-in email.
+   - `OWNER_PASSWORD_HASH`: a bcrypt hash, not your plain password. Generate it locally with `npm.cmd ci` and `npm.cmd run password:hash`; enter a strong password when prompted and paste only the printed hash into Vercel.
+   - `COOKIE_SECURE`: `true`.
+   - Optional AI settings: `GROQ_API_KEY`, `AI_BASE_URL`, and `AI_MODEL`.
+5. Add the variables to the Vercel Production environment (and Preview only if needed), save, and redeploy. Never use a `VITE_` prefix for secrets.
+6. Verify `https://<your-domain>/api/health` returns `{"ok":true}`, then sign in and create a test entry. Reload and verify it remains. The local Docker data remains separate unless you explicitly migrate/restore a backup into the hosted database.
+
+Vercel Functions can scale to multiple instances, so use a serverless-friendly pooled PostgreSQL connection URL and keep the database provider's connection limits in mind. Enable managed backups before storing important financial data. Vercel and database provider plan limits/pricing can change; confirm current terms before relying on a free tier.
+
 ## Development without the production image
 
 Complete the `.env` setup above and start PostgreSQL with `docker compose up -d db`. In two PowerShell windows:

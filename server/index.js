@@ -22,15 +22,18 @@ if (!ownerEmail || !/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(passwordHash || 
   throw new Error('Set OWNER_EMAIL and a bcrypt OWNER_PASSWORD_HASH before starting Paisa.')
 }
 
-const pool = new Pool(process.env.DATABASE_URL
-  ? { connectionString: process.env.DATABASE_URL }
-  : {
+const pool = new Pool({
+  ...(process.env.DATABASE_URL
+    ? { connectionString: process.env.DATABASE_URL }
+    : {
       host: process.env.PGHOST || '127.0.0.1',
       port: Number(process.env.PGPORT || 5432),
       database: process.env.PGDATABASE || 'paisa',
       user: process.env.PGUSER || 'paisa',
       password: process.env.PGPASSWORD,
-    })
+    }),
+  max: Number(process.env.PGPOOL_MAX || (process.env.VERCEL === '1' ? 3 : 10)),
+})
 
 app.disable('x-powered-by')
 app.use(express.json({ limit: '5mb' }))
@@ -535,11 +538,13 @@ app.post('/api/parse', async (req, res, next) => {
 })
 
 app.use('/api', (_req, res) => jsonError(res, 404, 'API endpoint not found.'))
-app.use(express.static(clientRoot, { index: false, maxAge: '1d' }))
-app.get('*path', (req, res, next) => {
-  if (req.method !== 'GET' || req.path.startsWith('/api/')) return next()
-  res.sendFile(path.join(clientRoot, 'index.html'))
-})
+if (process.env.VERCEL !== '1') {
+  app.use(express.static(clientRoot, { index: false, maxAge: '1d' }))
+  app.get('*path', (req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api/')) return next()
+    res.sendFile(path.join(clientRoot, 'index.html'))
+  })
+}
 
 app.use((error, _req, res, _next) => {
   if (error?.code === '23505') return jsonError(res, 409, 'That value already exists.')
@@ -548,14 +553,18 @@ app.use((error, _req, res, _next) => {
   jsonError(res, 500, 'The server could not complete this request.')
 })
 
-const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`Paisa listening on port ${port}`)
-})
+export default app
 
-async function shutdown() {
-  server.close()
-  await pool.end()
+if (process.env.VERCEL !== '1') {
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`Paisa listening on port ${port}`)
+  })
+
+  async function shutdown() {
+    server.close()
+    await pool.end()
+  }
+
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
 }
-
-process.on('SIGTERM', shutdown)
-process.on('SIGINT', shutdown)
