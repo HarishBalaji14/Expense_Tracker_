@@ -52,7 +52,7 @@ To stop the app while preserving data, run `docker compose down`. The named Post
 
 ## Deploy to Vercel
 
-The Vercel setup serves the Vite build as static assets and maps `/api/*` to an Express serverless function in `api/[...path].js`. It requires an external PostgreSQL database; Vercel does not run this repository's Compose database or preserve data in a function's local filesystem. Use the database provider's pooled connection string where available and ensure it requires TLS.
+The Vercel setup serves the Vite build as static assets and maps API requests to Express serverless functions. `api/[...path].js` handles single-segment API paths; explicit function entrypoints cover nested session, category rename, and transaction-by-ID routes. It requires an external PostgreSQL database; Vercel does not run this repository's Compose database or preserve data in a function's local filesystem. Use the database provider's pooled connection string where available and ensure it requires TLS.
 
 1. In Vercel, open the existing project and confirm its Root Directory is the repository root. The included `vercel.json` sets `npm run build` and `dist` as the output directory.
 2. Provision PostgreSQL with a provider such as Neon or another managed PostgreSQL service. Do not use a local Docker database URL or an ephemeral file database.
