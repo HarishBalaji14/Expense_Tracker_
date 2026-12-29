@@ -55,8 +55,13 @@ const ITEM_ALIASES: Record<string, string> = {
   curd: 'Curd',
 }
 
+// A slash is kept only between digits, where it separates the parts of a date.
 const normalize = (value: string) =>
-  value.toLocaleLowerCase('en-IN').normalize('NFKD').replace(/[^\p{L}\p{N}\s.-]/gu, ' ').replace(/\s+/g, ' ').trim()
+  value.toLocaleLowerCase('en-IN').normalize('NFKD').replace(/[^\p{L}\p{N}\s./-]/gu, ' ').replace(/(?<!\d)\/|\/(?!\d)/g, ' ').replace(/\s+/g, ' ').trim()
+
+// "1,500" and "1,50,000" are single numbers, not a list of entries.
+const removeDigitGrouping = (value: string) =>
+  value.replace(/(?<![\d.,])\d{1,3}(?:,\d{2,3})*,\d{3}(?!\d|,\d)/g, (number) => number.replace(/,/g, ''))
 
 function extractDate(phrase: string, today: Date): string {
   const lowered = normalize(phrase)
@@ -96,9 +101,12 @@ function localDateString(date: Date): string {
 function inferKind(phrase: string): TransactionKind {
   const text = normalize(phrase)
   if (/\b(withdraw|redeem|redemption)\b/.test(text)) return 'withdrawal'
-  if (/\b(card bill|credit bill|credit card(?: payment| bill)?|bill payment)\b/.test(text)) return 'transfer'
+  if (/\b((?:card|cc) bill|credit bill|credit card (?:payment|bill))\b/.test(text)) return 'transfer'
+  // "credit card 4330" alone settles the card; with something bought, the card is only how it was paid.
+  const usesCreditCard = /\bcredit card\b/.test(text)
+  if (usesCreditCard && /^(?:unspecified item|paid|pay|payment)$/i.test(inferItem(phrase))) return 'transfer'
   if (/\b(save|saved|savings)\b/.test(text)) return 'savings'
-  if (/\b(salary|income|received|credit)\b/.test(text)) return 'income'
+  if (/\b(salary|income|received|credit(?! card))\b/.test(text)) return 'income'
   if (/\b(sip|invest|investment|mutual fund|fd)\b/.test(text)) return 'investment'
   return 'expense'
 }
@@ -107,7 +115,7 @@ function inferPaymentMode(phrase: string): PaymentMode | null {
   const text = normalize(phrase)
   if (/\b(cash)\b/.test(text)) return 'cash'
   if (/\b(upi|gpay|phonepe|paytm)\b/.test(text)) return 'upi'
-  if (/\b(card|credit card|debit card)\b/.test(text)) return 'card'
+  if (/\b(card|credit card|debit card|cc)\b/.test(text)) return 'card'
   if (/\b(bank|neft|imps|transfer)\b/.test(text)) return 'bank'
   return null
 }
@@ -126,7 +134,7 @@ function inferCategory(item: string, kind: TransactionKind): string | null {
 
 function inferItem(phrase: string): string {
   let text = normalize(phrase)
-  text = text.replace(/\b(?:yesterday|today|day before yesterday|2 days ago|cash|upi|gpay|phonepe|paytm|card|credit card|debit card|bank|neft|imps)\b/g, ' ')
+  text = text.replace(/\b(?:yesterday|today|day before yesterday|2 days ago|cash|upi|gpay|phonepe|paytm|card|credit card|debit card|cc|bank|neft|imps)\b/g, ' ')
   text = text.replace(/\bfor\b/g, ' ')
   text = text.replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, ' ')
   text = text.replace(/\b(?:rs\.?|inr|₹)\b/g, ' ')
@@ -137,24 +145,25 @@ function inferItem(phrase: string): string {
 }
 
 export function parsePhrase(phrase: string, now = new Date()): ParsedEntry {
-  const normalized = normalize(phrase)
+  const text = removeDigitGrouping(phrase)
+  const normalized = normalize(text)
   const amountMatch = normalized.match(/(?:^|\s)(\d[\d,]*(?:\.\d{1,2})?)(?=\s|$)/)
   const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : null
-  const kind = inferKind(phrase)
-  const item = inferItem(phrase)
+  const kind = inferKind(text)
+  const item = inferItem(text)
   const category = inferCategory(normalized, kind)
   return {
     item,
     amount: amount !== null && Number.isFinite(amount) && amount > 0 ? amount : null,
-    occurred_on: extractDate(phrase, now),
+    occurred_on: extractDate(text, now),
     kind,
     category,
-    payment_mode: inferPaymentMode(phrase),
+    payment_mode: inferPaymentMode(text),
     needsReview: !amount || (!category && kind !== 'transfer'),
     originalPhrase: phrase,
   }
 }
 
 export function parsePhraseEntries(phrase: string, now = new Date()): ParsedEntry[] {
-  return phrase.split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean).map((part) => parsePhrase(part, now))
+  return removeDigitGrouping(phrase).split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean).map((part) => parsePhrase(part, now))
 }

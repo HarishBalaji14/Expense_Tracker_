@@ -43,6 +43,17 @@ CREATE TABLE import_batches (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE credit_cards (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL UNIQUE CHECK (length(trim(name)) BETWEEN 1 AND 60),
+  credit_limit numeric(14,2) NOT NULL CHECK (credit_limit > 0),
+  billing_day smallint NOT NULL CHECK (billing_day BETWEEN 1 AND 28),
+  due_day smallint NOT NULL CHECK (due_day BETWEEN 1 AND 28),
+  opening_balance numeric(14,2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+  opening_date date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE transactions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   occurred_on date NOT NULL,
@@ -54,6 +65,7 @@ CREATE TABLE transactions (
   payment_mode payment_mode,
   notes text,
   source text NOT NULL DEFAULT 'manual',
+  card_id uuid REFERENCES credit_cards(id) ON DELETE SET NULL,
   import_batch_id uuid REFERENCES import_batches(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -61,6 +73,8 @@ CREATE TABLE transactions (
 CREATE INDEX transactions_date_idx ON transactions (occurred_on DESC, created_at DESC);
 CREATE INDEX transactions_kind_date_idx ON transactions (kind, occurred_on DESC);
 CREATE INDEX transactions_import_batch_idx ON transactions (import_batch_id) WHERE import_batch_id IS NOT NULL;
+
+CREATE INDEX transactions_card_idx ON transactions (card_id) WHERE card_id IS NOT NULL;
 
 CREATE TABLE keyword_rules (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -104,7 +118,7 @@ CREATE TABLE app_sessions (
 
 CREATE INDEX app_sessions_expiry_idx ON app_sessions (expires_at);
 
-GRANT CONNECT ON DATABASE paisa TO paisa_app;
+SELECT format('GRANT CONNECT ON DATABASE %I TO paisa_app', current_database()) \gexec
 GRANT USAGE ON SCHEMA public TO paisa_app;
 GRANT USAGE ON TYPE transaction_kind, payment_mode TO paisa_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO paisa_app;

@@ -1,4 +1,4 @@
-import type { ExpenseTransaction } from './types'
+import type { ExpenseTransaction, TransactionKind } from './types'
 
 export interface PeriodTotals {
   income: number
@@ -10,7 +10,9 @@ export interface PeriodTotals {
 
 export function calculateTotals(transactions: ExpenseTransaction[]): PeriodTotals {
   return transactions.reduce<PeriodTotals>((totals, transaction) => {
-    if (transaction.kind === 'income') totals.income += transaction.amount
+    // Money back onto a credit card is a refund of spending, not earnings.
+    if (transaction.kind === 'income' && transaction.card_id) totals.spent -= transaction.amount
+    else if (transaction.kind === 'income') totals.income += transaction.amount
     if (transaction.kind === 'expense') totals.spent += transaction.amount
     if (transaction.kind === 'investment') totals.invested += transaction.amount
     if (transaction.kind === 'savings') totals.saved += transaction.amount
@@ -21,6 +23,21 @@ export function calculateTotals(transactions: ExpenseTransaction[]): PeriodTotal
 
 export function isSpending(transaction: ExpenseTransaction): boolean {
   return transaction.kind === 'expense'
+}
+
+/** Which entries an "Ask your data" question is about. It never adds different types together. */
+export function questionFilter(question: string, categories: string[]): { kind: TransactionKind; category: string | null } {
+  const text = question.toLocaleLowerCase('en-IN')
+  const named = categories.find((category) => text.includes(category.toLocaleLowerCase('en-IN'))) ?? null
+  const kind: TransactionKind = /invest/.test(text) ? 'investment'
+    : /income|earn|salary/.test(text) ? 'income'
+      : /withdr[ae]w/.test(text) ? 'withdrawal'
+        : /\bsav(?:e|ed|ing|ings)\b/.test(text) ? 'savings'
+          : /card bill|transferred/.test(text) ? 'transfer'
+            : named === 'Other income' ? 'income' : 'expense'
+  // "How much did I save" means the savings type, whatever category each entry has.
+  const category = (kind === 'savings' && named === 'Savings') || (kind === 'investment' && named === 'Investments') ? null : named
+  return { kind, category }
 }
 
 export function duplicateCandidates(transactions: ExpenseTransaction[], candidate: Pick<ExpenseTransaction, 'occurred_on' | 'amount' | 'item'>): ExpenseTransaction[] {
