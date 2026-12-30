@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import 'react-pivottable/pivottable.css'
 import {
@@ -8,17 +8,23 @@ import {
 } from 'lucide-react'
 import './App.css'
 import {
-  addCategory, defaultCategories, getCurrentUser, loadBudgets, loadCategories, loadCorrections,
+  addCategory, defaultCategories, deleteCategory, getCurrentUser, loadBudgets, loadCategories, loadCorrections,
   loadCycleStartDay, loadKeywordRules, loadSummary, loadTransactions, parseUnknownPhrase,
-  removeTransaction, renameCategory, saveBudget, saveCorrection, saveCycleStartDay,
-  saveImportBatch, saveKeywordRule, saveTransactions, signIn, signOut, updateTransaction,
+  assignToCard, deleteCard, loadCards, saveCard, removeTransaction, renameCategory, saveBudget, saveCorrection, saveCycleStartDay,
+  saveImportBatch, saveKeywordRule, saveTransactions, setUnauthorizedHandler, signIn, signOut, updateTransaction,
 } from './lib/api'
 import type { Budget, LearnedCorrection, User } from './lib/api'
-import { calculateTotals, duplicateCandidates } from './lib/accounting'
+import { calculateTotals, duplicateCandidates, questionFilter } from './lib/accounting'
+import { assignCard, cardSummary, isCreditPurchase } from './lib/cards'
+import { toCsv } from './lib/csv'
+import { CardSettings, CreditBadge, DuesPanel, PaymentSelect } from './CreditCards'
+import { DeleteCategoryDialog } from './DeleteCategoryDialog'
+import { DuplicateDialog } from './DuplicateDialog'
+import type { DuplicateMatch } from './DuplicateDialog'
 import { compareMonthlySpending, getCalendarMonthKeys } from './lib/month-comparison'
 import { parsePhrase, parsePhraseEntries } from './lib/parser'
 import type { ImportPreviewRow } from './lib/importer'
-import type { ExpenseTransaction, ParsedEntry, PaymentMode, TransactionKind } from './lib/types'
+import type { CreditCard, ExpenseTransaction, ParsedEntry, PaymentMode, TransactionKind } from './lib/types'
 import type { PivotTableUIProps } from 'react-pivottable/PivotTableUI'
 
 const ReactECharts = lazy(async () => {
@@ -42,6 +48,17 @@ const PivotTableUI = lazy(async () => {
 })
 type Page = 'overview' | 'transactions' | 'analysis' | 'import' | 'rules' | 'settings'
 type PreviewEntry = ParsedEntry & { corrected?: boolean }
+type DuplicatePrompt = {
+  matches: DuplicateMatch[]
+  newLabel: string
+  duplicateLabel: string
+  onNew: () => void
+  onDuplicate: () => void
+  onCancel?: () => void
+}
+const SESSION_CHECK_MS = 60_000
+const isCalendarDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+const duplicateKey = (entry: { occurred_on: string; item: string; amount: number | null }) => `${entry.occurred_on}|${entry.item.trim().toLocaleLowerCase('en-IN')}|${entry.amount}`
 
 const money = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
@@ -77,14 +94,99 @@ function downloadBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
+// Nothing of the tracker is rendered without a signed-in owner. All ledger data
+// lives inside Tracker, so it is discarded as soon as the session ends.
 function App() {
-  const [now] = useState(() => new Date())
   const [user, setUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void getCurrentUser()
+      .then((authenticatedUser) => { if (active) setUser(authenticatedUser) })
+      .catch((error: unknown) => {
+        if (active) setErrorMessage(error instanceof Error ? error.message : 'Unable to connect to the Paisa server.')
+      })
+      .finally(() => { if (active) setAuthReady(true) })
+    return () => { active = false }
+  }, [])
+
+  const endSession = useCallback((message: string) => {
+    setUser(null)
+    setAuthPassword('')
+    setErrorMessage(message)
+  }, [])
+
+  // Sign out as soon as the server rejects a request, and re-check while idle and
+  // on return, so a session ended elsewhere does not leave data on screen.
+  useEffect(() => {
+    if (!user) return
+    const expire = () => endSession('Your session has ended. Sign in again.')
+    setUnauthorizedHandler(expire)
+    const check = () => {
+      if (document.visibilityState !== 'visible') return
+      // An unreachable server is not proof that the session ended.
+      void getCurrentUser().then((current) => { if (!current) expire() }).catch(() => {})
+    }
+    const timer = window.setInterval(check, SESSION_CHECK_MS)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      setUnauthorizedHandler(null)
+      window.clearInterval(timer)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [user, endSession])
+
+  const handleSignIn = async (event: FormEvent) => {
+    event.preventDefault()
+    setErrorMessage('')
+    try {
+      setUser(await signIn(authEmail, authPassword))
+      setAuthPassword('')
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to sign in.')
+    }
+  }
+
+  if (!authReady) return <div className="loading-screen"><LoaderCircle className="spin" /> Preparing your private tracker…</div>
+
+  if (!user) return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span></div>
+        <div className="eyebrow">YOUR PRIVATE MONEY SPACE</div>
+        <h1>Welcome back.</h1>
+        <p>Sign in with the owner email and password configured for your private tracker. Your entries stay on your PostgreSQL server and sync across devices.</p>
+        <form onSubmit={(event) => void handleSignIn(event)} className="auth-form">
+          <label htmlFor="auth-email">Owner email</label>
+          <input id="auth-email" type="email" required autoComplete="username" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" />
+          <label htmlFor="auth-password">Password</label>
+          <input id="auth-password" type="password" required autoComplete="current-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} />
+          <button type="submit" className="button button-dark full-button">Sign in <ArrowUpRight size={16} /></button>
+        </form>
+        {errorMessage && <p className="error-text" role="alert">{errorMessage}</p>}
+        <div className="auth-privacy"><ShieldCheck size={15} /> Only the configured owner credentials can access this tracker.</div>
+      </div>
+    </main>
+  )
+
+  return <Tracker key={user.email} user={user} onSignedOut={() => endSession('')} />
+}
+
+function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
+  const [now] = useState(() => new Date())
   const [transactions, setTransactions] = useState<ExpenseTransaction[]>([])
   const [corrections, setCorrections] = useState<LearnedCorrection[]>([])
   const [rules, setRules] = useState<Array<{ normalized_match: string; item: string | null; category_name: string | null; kind: TransactionKind | null; payment_mode: PaymentMode | null }>>([])
   const [categories, setCategories] = useState<string[]>(defaultCategories)
+  const [cards, setCards] = useState<CreditCard[]>([])
   const [budgets, setBudgets] = useState<Budget[]>([])
   const [cycleStart, setCycleStart] = useState(1)
   const [page, setPage] = useState<Page>('overview')
@@ -94,12 +196,10 @@ function App() {
   const [isParsing, setIsParsing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const [authEmail, setAuthEmail] = useState('')
-  const [authPassword, setAuthPassword] = useState('')
   const [activeMessage, setActiveMessage] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [editId, setEditId] = useState<string | null>(null)
-  const [allowDuplicate, setAllowDuplicate] = useState(false)
+  const [duplicatePrompt, setDuplicatePrompt] = useState<DuplicatePrompt | null>(null)
   const [searchText, setSearchText] = useState('')
   const [transactionFilters, setTransactionFilters] = useState({
     from: '', to: '', createdFrom: '', createdTo: '', minAmount: '', maxAmount: '', item: '', kind: '', category: '',
@@ -118,7 +218,6 @@ function App() {
   const [importRows, setImportRows] = useState<ImportPreviewRow[]>([])
   const [importName, setImportName] = useState('')
   const [importSourceTotal, setImportSourceTotal] = useState<number | null>(null)
-  const [allowImportDuplicates, setAllowImportDuplicates] = useState(false)
   const [importError, setImportError] = useState('')
   const [importInvalidRowIds, setImportInvalidRowIds] = useState<Set<string>>(() => new Set())
   const [isImporting, setIsImporting] = useState(false)
@@ -128,6 +227,7 @@ function App() {
   const [newCategory, setNewCategory] = useState('')
   const [editingCategory, setEditingCategory] = useState<string | null>(null)
   const [categoryDraft, setCategoryDraft] = useState('')
+  const [deletingCategory, setDeletingCategory] = useState<string | null>(null)
   const [budgetCategory, setBudgetCategory] = useState('Food')
   const [budgetAmount, setBudgetAmount] = useState('')
   const [askQuestion, setAskQuestion] = useState('')
@@ -144,19 +244,20 @@ function App() {
     window.setTimeout(() => setActiveMessage(''), 3500)
   }
 
-  const refresh = useCallback(async (activeUser: User | null) => {
-    if (!activeUser) return
+  const refresh = useCallback(async (activeUser: User) => {
     setIsLoading(true)
     setErrorMessage('')
     try {
-      const [rows, learned, savedRules, savedCategories, savedBudgets, savedCycle] = await Promise.all([
-        loadTransactions(activeUser?.id),
-        loadCorrections(activeUser?.id),
-        loadKeywordRules(activeUser?.id),
-        loadCategories(activeUser?.id),
-        loadBudgets(activeUser?.id),
-        loadCycleStartDay(activeUser?.id),
+      const [rows, learned, savedRules, savedCategories, savedBudgets, savedCycle, savedCards] = await Promise.all([
+        loadTransactions(activeUser.id),
+        loadCorrections(activeUser.id),
+        loadKeywordRules(activeUser.id),
+        loadCategories(activeUser.id),
+        loadBudgets(activeUser.id),
+        loadCycleStartDay(activeUser.id),
+        loadCards(),
       ])
+      setCards(savedCards)
       setTransactions(rows)
       setCorrections(learned)
       setRules(savedRules)
@@ -165,6 +266,7 @@ function App() {
       setCycleStart(savedCycle)
       setCycleBudgetInput(String(savedBudgets.find((budget) => budget.period_type === 'salary_cycle')?.amount ?? ''))
       setBudgetCategory(savedCategories[0] ?? 'Food')
+      setKeywordCategory((current) => savedCategories.includes(current) ? current : savedCategories[0] ?? '')
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load your tracker data.')
     } finally {
@@ -173,26 +275,11 @@ function App() {
   }, [])
 
   useEffect(() => {
-    let active = true
-    void getCurrentUser()
-      .then((authenticatedUser) => { if (active) setUser(authenticatedUser) })
-      .catch((error: unknown) => {
-        if (active) setErrorMessage(error instanceof Error ? error.message : 'Unable to connect to the Paisa server.')
-      })
-      .finally(() => { if (active) setAuthReady(true) })
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    if (!authReady || !user) return
     const timer = window.setTimeout(() => void refresh(user), 0)
     return () => window.clearTimeout(timer)
-  }, [authReady, refresh, user])
+  }, [refresh, user])
 
-  const ledgerTransactions = useMemo(
-    () => user ? transactions : [],
-    [transactions, user],
-  )
+  const ledgerTransactions = transactions
   const [periodStart, periodEnd] = useMemo(() => getPeriodRange(period, cycleStart, now), [period, cycleStart, now])
   const currentTransactions = useMemo(
     () => ledgerTransactions.filter((item) => item.occurred_on >= periodStart && item.occurred_on <= periodEnd),
@@ -281,7 +368,7 @@ function App() {
           })
           continue
         }
-        if (!parsed.category && user) {
+        if (!parsed.category) {
           try {
             const result = await parseUnknownPhrase(parsed.originalPhrase, categories)
             transformed.push({
@@ -300,39 +387,88 @@ function App() {
           transformed.push(parsed)
         }
       }
-      setPreview(transformed)
-      setAllowDuplicate(false)
+      setPreview(transformed.map((entry) => ({ ...entry, ...assignCard(entry.originalPhrase, entry.kind, entry.payment_mode, cards) })))
     } finally {
       setIsParsing(false)
     }
   }
 
-  const updatePreview = (index: number, field: keyof ParsedEntry, value: string | number | null) => {
+  const updatePreview = (index: number, field: keyof ParsedEntry, value: string | number | null) => updatePreviewFields(index, { [field]: value })
+
+  const updatePreviewFields = (index: number, changes: Partial<ParsedEntry>) => {
     setPreview((current) => current.map((entry, entryIndex) => {
       if (entryIndex !== index) return entry
-      const updated = { ...entry, [field]: value, corrected: true }
+      const updated = { ...entry, ...changes, corrected: true }
+      // Changing to or from a bill payment changes what the card and mode mean.
+      if (changes.kind && (changes.kind === 'transfer') !== (entry.kind === 'transfer')) {
+        if (changes.kind === 'transfer' && updated.payment_mode === 'card') updated.payment_mode = null
+        else if (changes.kind !== 'transfer' && updated.card_id) updated.payment_mode = 'card'
+      }
       updated.needsReview = !updated.amount || (!updated.category && updated.kind !== 'transfer')
       return updated
     }))
   }
 
-  const savePreview = async () => {
+  // Saved entries that match a preview row. The row being edited never matches itself,
+  // and an edit that leaves date, item and amount alone needs no confirmation.
+  const savedMatches = (entry: PreviewEntry): ExpenseTransaction[] => {
+    if (!entry.amount) return []
+    const edited = editId ? transactions.find((item) => item.id === editId) : undefined
+    if (edited && duplicateKey(edited) === duplicateKey(entry)) return []
+    return duplicateCandidates(transactions.filter((item) => item.id !== editId), { ...entry, amount: entry.amount })
+  }
+
+  const clearPreview = () => {
+    setPreview([])
+    setPhrase('')
+    setEditId(null)
+  }
+
+  const savePreview = () => {
     if (!preview.length) return
-    if (preview.some((entry) => !entry.item.trim() || !entry.amount || entry.amount <= 0 || (!entry.category && entry.kind !== 'transfer'))) {
-      setErrorMessage('Add an item, valid amount, and category to every entry before saving. Transfers do not require a category.')
+    if (preview.some((entry) => !entry.item.trim() || !entry.amount || entry.amount <= 0 || !isCalendarDate(entry.occurred_on) || (!entry.category && entry.kind !== 'transfer'))) {
+      setErrorMessage('Add an item, date, valid amount, and category to every entry before saving. Transfers do not require a category.')
       return
     }
-    const duplicates = preview.flatMap((entry) => duplicateCandidates(transactions, {
-      item: entry.item, amount: entry.amount!, occurred_on: entry.occurred_on,
-    }))
-    if (duplicates.length && !allowDuplicate) {
-      setErrorMessage('Possible duplicate found. Review the matching transaction or confirm “Save anyway”.')
+    setErrorMessage('')
+    const matches: DuplicateMatch[] = []
+    const duplicated = new Set<PreviewEntry>()
+    const seen = new Map<string, PreviewEntry>()
+    preview.forEach((entry) => {
+      const saved = savedMatches(entry)[0]
+      const earlier = seen.get(duplicateKey(entry))
+      const existing = saved ?? earlier
+      if (existing) {
+        duplicated.add(entry)
+        matches.push({ incoming: { ...entry, amount: entry.amount! }, existing: { ...existing, amount: existing.amount! }, where: saved ? 'Already saved' : 'Also in this entry' })
+      }
+      seen.set(duplicateKey(entry), entry)
+    })
+    if (!matches.length) {
+      void commitPreview(preview)
       return
     }
+    setDuplicatePrompt({
+      matches,
+      newLabel: 'It is new — save it',
+      duplicateLabel: 'It is a duplicate — don’t save',
+      onNew: () => void commitPreview(preview),
+      onDuplicate: () => {
+        const remaining = preview.filter((entry) => !duplicated.has(entry))
+        if (remaining.length) void commitPreview(remaining)
+        else {
+          clearPreview()
+          setMessage('Duplicate discarded. Nothing was saved.')
+        }
+      },
+    })
+  }
+
+  const commitPreview = async (accepted: PreviewEntry[]) => {
     setIsSaving(true)
     setErrorMessage('')
     try {
-      const entries = preview.map((entry) => ({
+      const entries = accepted.map((entry) => ({
           occurred_on: entry.occurred_on,
           item: entry.item.trim(),
           amount: Number(entry.amount),
@@ -340,17 +476,19 @@ function App() {
           kind: entry.kind,
           category: entry.kind === 'transfer' ? null : entry.kind === 'savings' ? entry.category || 'Savings' : entry.category,
           payment_mode: entry.payment_mode,
+          card_id: entry.card_id ?? null,
           notes: null,
           source: 'manual',
           import_batch_id: null,
         }))
       if (editId && entries.length === 1) {
         const existing = transactions.find((item) => item.id === editId)
-        if (existing) await updateTransaction({ ...existing, ...entries[0] }, user?.id)
+        // The form does not show notes, currency or origin, so keep what is stored.
+        if (existing) await updateTransaction({ ...existing, ...entries[0], notes: existing.notes, currency: existing.currency, source: existing.source, import_batch_id: existing.import_batch_id }, user?.id)
       } else {
         await saveTransactions(entries, user?.id)
       }
-      for (const entry of preview) {
+      for (const entry of accepted) {
         if (entry.corrected) {
           const learned: LearnedCorrection = {
             original_phrase: entry.originalPhrase,
@@ -364,11 +502,8 @@ function App() {
         }
       }
       await refresh(user)
-      setPreview([])
-      setPhrase('')
-      setEditId(null)
-      setAllowDuplicate(false)
-      setMessage(preview.length > 1 ? `${preview.length} entries saved.` : 'Transaction saved.')
+      clearPreview()
+      setMessage(accepted.length > 1 ? `${accepted.length} entries saved.` : 'Transaction saved.')
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to save the transaction.')
     } finally {
@@ -386,6 +521,7 @@ function App() {
       category: transaction.category,
       kind: transaction.kind,
       payment_mode: transaction.payment_mode,
+      card_id: transaction.card_id ?? null,
       needsReview: false,
       originalPhrase: transaction.item,
     }])
@@ -393,10 +529,30 @@ function App() {
   }
 
   const handleSaveTransactionRow = async (transaction: ExpenseTransaction) => {
+    const before = transactions.find((item) => item.id === transaction.id)
+    const matches = before && duplicateKey(before) === duplicateKey(transaction)
+      ? []
+      : duplicateCandidates(transactions.filter((item) => item.id !== transaction.id), transaction)
+    if (matches.length) {
+      const confirmed = await new Promise<boolean | null>((resolve) => setDuplicatePrompt({
+        matches: matches.map((existing) => ({ incoming: transaction, existing, where: 'Already saved' })),
+        newLabel: 'It is new — save it',
+        duplicateLabel: 'It is a duplicate — don’t save',
+        onNew: () => resolve(true),
+        onDuplicate: () => resolve(false),
+        onCancel: () => resolve(null),
+      }))
+      if (confirmed === null) return false
+      if (!confirmed) {
+        setMessage('Duplicate discarded. The row was not changed.')
+        return true
+      }
+    }
     try {
       await updateTransaction(transaction, user?.id)
       await refresh(user)
       setMessage('Transaction updated.')
+      return true
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to update the transaction.')
       throw error
@@ -411,17 +567,6 @@ function App() {
       setMessage('Transaction deleted.')
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to delete the transaction.')
-    }
-  }
-
-  const handleSignIn = async (event: FormEvent) => {
-    event.preventDefault()
-    setErrorMessage('')
-    try {
-      setUser(await signIn(authEmail, authPassword))
-      setAuthPassword('')
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to sign in.')
     }
   }
 
@@ -453,7 +598,7 @@ function App() {
         && (item.category === 'Salary' || normalize(item.item).includes('salary')),
       )
       if (existingSalary) {
-        await updateTransaction({ ...existingSalary, ...salaryEntry }, user?.id)
+        await updateTransaction({ ...existingSalary, ...salaryEntry, notes: existingSalary.notes }, user?.id)
       } else {
         await saveTransactions([salaryEntry], user?.id)
       }
@@ -473,7 +618,6 @@ function App() {
     if (!file) return
     setImportName(file.name)
     setImportSourceTotal(null)
-    setAllowImportDuplicates(false)
     setImportError('')
     setImportInvalidRowIds(new Set())
     setIsImporting(true)
@@ -484,7 +628,9 @@ function App() {
         : await previewWorkbookDetails(await file.arrayBuffer())
       const rows = result.rows.map((row) => ({
         ...row,
-        category: row.category ?? categories.find((category) => normalize(category) === normalize(row.source_category ?? '')) ?? null,
+        // An alias can point at a category that was renamed or deleted.
+        category: (row.category && categories.includes(row.category) ? row.category : null) ?? categories.find((category) => normalize(category) === normalize(row.source_category ?? '')) ?? null,
+        ...assignCard(`${row.item} ${row.card_hint}`, row.kind, row.payment_mode, cards),
       }))
       if (!rows.length) throw new Error('No usable rows found. Each sheet needs an item/description and amount column.')
       setImportRows(rows)
@@ -497,41 +643,67 @@ function App() {
     }
   }
 
-  const updateImportRow = (id: string, field: keyof ImportPreviewRow, value: string | number) => {
-    setImportRows((rows) => rows.map((row) => row.id === id ? { ...row, [field]: value } : row))
+  const updateImportRow = (id: string, field: keyof ImportPreviewRow, value: string | number) => updateImportRowFields(id, { [field]: value })
+
+  const updateImportRowFields = (id: string, changes: Partial<ImportPreviewRow>) => {
+    setImportRows((rows) => rows.map((row) => row.id === id ? { ...row, ...changes } : row))
     setImportInvalidRowIds((invalidRows) => new Set([...invalidRows].filter((rowId) => rowId !== id)))
     setImportError('')
   }
 
-  const commitImport = async () => {
+  const commitImport = () => {
     if (!importRows.length) return
-    if (importDuplicateIds.size > 0 && !allowImportDuplicates) {
-      setImportError('Possible duplicates found. Review the rows and confirm importing them if intentional.')
-      return
-    }
     const invalidRows = importRows.filter((row) =>
       !row.item.trim()
       || row.amount <= 0
       || !Number.isFinite(row.amount)
+      || !isCalendarDate(row.occurred_on)
       || (!row.category && row.kind !== 'transfer'),
     )
     if (invalidRows.length) {
       setImportInvalidRowIds(new Set(invalidRows.map((row) => row.id)))
-      setImportError('Complete each item, amount, and category before importing. Transfers do not require a category.')
+      setImportError('Complete each date, item, amount, and category before importing. Transfers do not require a category.')
+      return
+    }
+    setImportError('')
+    setImportInvalidRowIds(new Set())
+    const matches: DuplicateMatch[] = []
+    const seen = new Map<string, ImportPreviewRow>()
+    importRows.forEach((row) => {
+      const saved = duplicateCandidates(ledgerTransactions, row)[0]
+      const existing = saved ?? seen.get(duplicateKey(row))
+      if (existing) matches.push({ incoming: row, existing, where: saved ? 'Already saved' : 'Also in this file' })
+      seen.set(duplicateKey(row), row)
+    })
+    if (!matches.length) {
+      void saveImport(importRows)
+      return
+    }
+    setDuplicatePrompt({
+      matches,
+      newLabel: `All are new — import ${importRows.length} rows`,
+      duplicateLabel: `Skip ${importDuplicateIds.size} duplicate(s)`,
+      onNew: () => void saveImport(importRows),
+      onDuplicate: () => void saveImport(importRows.filter((row) => !importDuplicateIds.has(row.id))),
+    })
+  }
+
+  const saveImport = async (rows: ImportPreviewRow[]) => {
+    if (!rows.length) {
+      setImportRows([])
+      setImportName('')
+      setMessage('Every row was a duplicate. Nothing was imported.')
       return
     }
     setIsSaving(true)
-    setImportError('')
-    setImportInvalidRowIds(new Set())
     try {
       const { toImportedTransaction } = await import('./lib/importer')
-      await saveImportBatch(importName, importRows.map((row) => toImportedTransaction(row)), importSourceTotal)
+      await saveImportBatch(importName, rows.map((row) => toImportedTransaction(row)), importSourceTotal)
       await refresh(user)
       setImportRows([])
       setImportName('')
       setImportSourceTotal(null)
-      setAllowImportDuplicates(false)
-      setMessage(`${importRows.length} transactions imported (${money(importPreviewTotal(importRows))}).`)
+      setMessage(`${rows.length} transactions imported (${money(importPreviewTotal(rows))}).`)
     } catch (error) {
       setImportError(error instanceof Error ? error.message : 'Import could not be completed.')
     } finally {
@@ -539,11 +711,52 @@ function App() {
     }
   }
 
+  const cardName = (id: string | null | undefined) => cards.find((card) => card.id === id)?.name ?? ''
+
+  const saveCreditCard = async (card: Omit<CreditCard, 'id'> & { id?: string }) => {
+    try {
+      await saveCard(card)
+      await refresh(user)
+      setMessage('Credit card saved.')
+      return true
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to save the card.')
+      return false
+    }
+  }
+
+  const removeCreditCard = async (card: CreditCard) => {
+    const linked = transactions.filter((item) => item.card_id === card.id).length
+    if (!window.confirm(`Remove ${card.name}? Its ${linked} entries are kept but no longer count as credit card dues.`)) return
+    try {
+      await deleteCard(card.id)
+      await refresh(user)
+      setMessage('Credit card removed.')
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to remove the card.')
+    }
+  }
+
+  const linkToCard = async (cardId: string, ids: string[]) => {
+    try {
+      await assignToCard(cardId, ids)
+      await refresh(user)
+      setMessage(`${ids.length} entries linked to ${cardName(cardId)}.`)
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to link the entries.')
+    }
+  }
+
+  const payCardBill = (card: CreditCard, amount: number) => {
+    setEditId(null)
+    setPreview([{ item: `${card.name} bill`, amount, occurred_on: toLocalDate(now), kind: 'transfer', category: null, payment_mode: 'upi', card_id: card.id, needsReview: false, originalPhrase: '' }])
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const exportCsv = () => {
-    const headers = ['Date', 'Item', 'Amount', 'Currency', 'Type', 'Category', 'Payment mode', 'Notes']
-    const rows = transactions.map((item) => [item.occurred_on, item.item, item.amount, item.currency, item.kind, item.category ?? '', item.payment_mode ?? '', item.notes ?? ''])
-    const csv = [headers, ...rows].map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n')
-    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'paisa-transactions.csv')
+    const headers = ['Date', 'Item', 'Amount', 'Currency', 'Type', 'Category', 'Payment mode', 'Notes', 'Card']
+    const rows = transactions.map((item) => [item.occurred_on, item.item, item.amount, item.currency, item.kind, item.category ?? '', item.payment_mode ?? '', item.notes ?? '', cardName(item.card_id)])
+    downloadBlob(new Blob([toCsv([headers, ...rows])], { type: 'text/csv;charset=utf-8' }), 'paisa-transactions.csv')
   }
 
   const exportExcel = async () => {
@@ -559,8 +772,9 @@ function App() {
       { header: 'Category', key: 'category', width: 22 },
       { header: 'Payment mode', key: 'payment_mode', width: 16 },
       { header: 'Notes', key: 'notes', width: 30 },
+      { header: 'Card', key: 'card', width: 22 },
     ]
-    transactions.forEach((item) => sheet.addRow(item))
+    transactions.forEach((item) => sheet.addRow({ ...item, card: cardName(item.card_id) }))
     const buffer = await workbook.xlsx.writeBuffer()
     downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'paisa-transactions.xlsx')
   }
@@ -588,6 +802,21 @@ function App() {
       setMessage('Category renamed. Existing transactions and rules were updated too.')
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to rename category.')
+    }
+  }
+
+  const deleteUserCategory = async (name: string, moveTo: string | null) => {
+    setDeletingCategory(null)
+    try {
+      await deleteCategory(name, moveTo)
+      setEditingCategory(null)
+      // A filter on the removed name would silently hide everything.
+      setAnalysisCategory((current) => current === name ? '' : current)
+      setTransactionFilters((current) => current.category === name ? { ...current, category: '' } : current)
+      await refresh(user)
+      setMessage(`Category “${name}” deleted.`)
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to delete the category.')
     }
   }
 
@@ -663,16 +892,18 @@ function App() {
       }
       const startDate = toLocalDate(start)
       const endDate = toLocalDate(end)
+      if (/credit card|\bcard (?:spend|due)/.test(normalizedQuestion)) {
+        // The server summary has no card detail, so this is worked out from the loaded entries.
+        const bought = ledgerTransactions.filter((item) => isCreditPurchase(item) && item.occurred_on >= startDate && item.occurred_on <= endDate)
+        setAskAnswer(`From ${startDate} to ${endDate}, you spent ${money(bought.reduce((sum, item) => sum + item.amount, 0))} on credit cards across ${bought.length} transactions. Current dues are under “Cash and card dues” on Overview.`)
+        return
+      }
       const grouped = await loadSummary(startDate, endDate)
-      const categoryMatch = categories.find((category) => normalizedQuestion.includes(category.toLocaleLowerCase('en-IN')))
-      const wantedKind: TransactionKind | null = normalizedQuestion.includes('invest') ? 'investment'
-        : normalizedQuestion.includes('income') || normalizedQuestion.includes('earn') ? 'income'
-          : normalizedQuestion.includes('withdraw') ? 'withdrawal'
-            : normalizedQuestion.includes('spend') || normalizedQuestion.includes('expense') ? 'expense' : null
-      const matched = grouped.filter((row) => (!wantedKind || row.kind === wantedKind) && (!categoryMatch || row.category_name === categoryMatch))
+      const { kind, category } = questionFilter(askQuestion, categories)
+      const matched = grouped.filter((row) => row.kind === kind && (!category || row.category_name === category))
       const total = matched.reduce((sum, row) => sum + row.total, 0)
       const count = matched.reduce((sum, row) => sum + row.transaction_count, 0)
-      const label = wantedKind === 'investment' ? 'invested' : wantedKind === 'income' ? 'received as income' : wantedKind === 'withdrawal' ? 'withdrawn' : 'spent'
+      const label = { investment: 'invested', income: 'received as income', withdrawal: 'withdrawn', savings: 'saved', transfer: 'transferred', expense: 'spent' }[kind]
       const breakdown = matched.slice(0, 5).map((row) => `${row.category_name}: ${money(row.total)}`).join(' · ')
       setAskAnswer(`From ${startDate} to ${endDate}, you ${label} ${money(total)} across ${count} transactions.${breakdown ? ` Breakdown: ${breakdown}.` : ''}`)
     } catch (error) {
@@ -685,8 +916,7 @@ function App() {
   const handleLogout = async () => {
     try {
       await signOut()
-      setUser(null)
-      setTransactions([])
+      onSignedOut()
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to sign out.')
     }
@@ -720,7 +950,9 @@ function App() {
     if (transactionFilters.category === '__uncategorized' && item.category !== null) return false
     if (transactionFilters.category && transactionFilters.category !== '__uncategorized' && item.category !== transactionFilters.category) return false
     if (transactionFilters.paymentMode === '__none' && item.payment_mode !== null) return false
-    if (transactionFilters.paymentMode && transactionFilters.paymentMode !== '__none' && item.payment_mode !== transactionFilters.paymentMode) return false
+    if (transactionFilters.paymentMode === '__credit') { if (!item.card_id) return false }
+    else if (transactionFilters.paymentMode === 'card') { if (item.payment_mode !== 'card' || item.card_id) return false }
+    else if (transactionFilters.paymentMode && transactionFilters.paymentMode !== '__none' && item.payment_mode !== transactionFilters.paymentMode) return false
     if (transactionFilters.currency && item.currency !== transactionFilters.currency) return false
     if (transactionFilters.source && item.source !== transactionFilters.source) return false
     if (transactionFilters.notes && !(item.notes ?? '').toLocaleLowerCase('en-IN').includes(transactionFilters.notes.toLocaleLowerCase('en-IN'))) return false
@@ -799,6 +1031,21 @@ function App() {
     }
   }, [analysisMonthKeys, analysisTransactions])
 
+  const creditSplitOption = (() => {
+    const monthly = (credit: boolean) => analysisMonthKeys.map((key) => analysisChartTransactions
+      .filter((item) => item.occurred_on.startsWith(key) && isCreditPurchase(item) === credit)
+      .reduce((sum, item) => sum + item.amount, 0))
+    return {
+      ...analysisTrendOption,
+      legend: { top: 0 },
+      grid: { ...analysisTrendOption.grid, top: 34 },
+      series: [
+        { name: 'Cash, UPI and debit', type: 'bar', stack: 'spend', barMaxWidth: 42, itemStyle: { color: '#477e5c' }, data: monthly(false) },
+        { name: 'Credit card', type: 'bar', stack: 'spend', barMaxWidth: 42, itemStyle: { color: '#c98a1e' }, data: monthly(true) },
+      ],
+    }
+  })()
+
   const insights = useMemo(() => {
     const result: Array<{ title: string; description: string; tone: 'amber' | 'green' | 'blue' }> = []
     const spendingDays = new Map<string, number>()
@@ -869,6 +1116,11 @@ function App() {
       `Savings rate: ${Math.round(savingsRate)}%`,
       `Safe to spend per day: ${money(safePerDay)}`,
       '',
+      ...cards.flatMap((card) => {
+        const due = cardSummary(card, ledgerTransactions, toLocalDate(now))
+        return [`${card.name}: owed ${money(Math.max(0, due.owed))} (billed ${money(due.billed)}${due.dueDate ? `, due ${due.dueDate}` : ''}; not yet billed ${money(due.unbilled)})`]
+      }),
+      ...(cards.length ? [''] : []),
       'EXPENSES BY CATEGORY',
       categoriesReport,
       '',
@@ -914,7 +1166,7 @@ function App() {
         <div className="preview-list">
           <div className="preview-title"><span>Check before saving</span><button aria-label="Close preview" onClick={() => { setPreview([]); setEditId(null) }}><X size={15} /></button></div>
           {preview.map((entry, index) => {
-            const found = entry.amount ? duplicateCandidates(transactions, { item: entry.item, amount: entry.amount, occurred_on: entry.occurred_on }) : []
+            const found = savedMatches(entry)
             return (
               <div className="preview-entry" key={`${entry.originalPhrase}-${index}`}>
                 <div className="form-grid">
@@ -928,47 +1180,24 @@ function App() {
                     <option value="">Choose category</option>
                     {categories.map((category) => <option key={category} value={category}>{category}</option>)}
                   </select></label>}
-                  <label>Payment<select value={entry.payment_mode ?? ''} onChange={(event) => updatePreview(index, 'payment_mode', event.target.value || null)}>
-                    <option value="">Not specified</option>
-                    {(['cash', 'upi', 'card', 'bank', 'other'] as PaymentMode[]).map((mode) => <option key={mode} value={mode}>{mode}</option>)}
-                  </select></label>
+                  <label>Payment<PaymentSelect mode={entry.payment_mode} cardId={entry.card_id} kind={entry.kind} cards={cards} emptyLabel="Not specified" onChange={(value) => updatePreviewFields(index, value)} /></label>
+                  {entry.kind === 'transfer' && cards.length > 0 && <label>Bill paid to card<select value={entry.card_id ?? ''} onChange={(event) => updatePreview(index, 'card_id', event.target.value || null)}>
+                    <option value="">Not a card bill</option>
+                    {cards.map((card) => <option key={card.id} value={card.id}>{card.name}</option>)}
+                  </select></label>}
                 </div>
                 {found.length > 0 && <p className="duplicate-warning">Possible duplicate: {found[0].item}, {found[0].occurred_on}, {money(found[0].amount)}.</p>}
                 {entry.needsReview && <p className="field-note">An amount and category are required before saving. Unclear values are not guessed.</p>}
               </div>
             )
           })}
-          {preview.some((entry) => entry.amount && duplicateCandidates(transactions, { item: entry.item, amount: entry.amount, occurred_on: entry.occurred_on }).length > 0) &&
-            <label className="check-label"><input type="checkbox" checked={allowDuplicate} onChange={(event) => setAllowDuplicate(event.target.checked)} /> Save anyway — I checked the possible duplicate</label>}
-          <button className="button button-dark save-button" onClick={() => void savePreview()} disabled={isSaving}>
+          <button className="button button-dark save-button" onClick={savePreview} disabled={isSaving}>
             {isSaving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
             {editId ? 'Update transaction' : 'Save transaction'}
           </button>
         </div>
       )}
     </section>
-  )
-
-  if (!authReady) return <div className="loading-screen"><LoaderCircle className="spin" /> Preparing your private tracker…</div>
-
-  if (!user) return (
-    <main className="auth-page">
-      <div className="auth-card">
-        <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span></div>
-        <div className="eyebrow">YOUR PRIVATE MONEY SPACE</div>
-        <h1>Welcome back.</h1>
-        <p>Sign in with the owner email and password configured for your private tracker. Your entries stay on your PostgreSQL server and sync across devices.</p>
-        <form onSubmit={(event) => void handleSignIn(event)} className="auth-form">
-          <label htmlFor="auth-email">Owner email</label>
-          <input id="auth-email" type="email" required autoComplete="username" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" />
-          <label htmlFor="auth-password">Password</label>
-          <input id="auth-password" type="password" required autoComplete="current-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} />
-          <button type="submit" className="button button-dark full-button">Sign in <ArrowUpRight size={16} /></button>
-        </form>
-        {errorMessage && <p className="error-text">{errorMessage}</p>}
-        <div className="auth-privacy"><ShieldCheck size={15} /> Only the configured owner credentials can access this tracker.</div>
-      </div>
-    </main>
   )
 
   const navItems: Array<{ id: Page; label: string; icon: typeof Home }> = [
@@ -987,7 +1216,7 @@ function App() {
         <div className="side-label">YOUR MONEY</div>
         <nav className="side-nav">
           {navItems.map(({ id, label, icon: Icon }) => (
-            <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} onClick={() => setPage(id)}>
+            <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === 'rules' && corrections.length > 0 && <span className="nav-count">{corrections.length}</span>}
             </button>
           ))}
@@ -997,8 +1226,8 @@ function App() {
             <Cloud size={15} />
             <div><strong>PostgreSQL sync</strong><span>Connected to your server</span></div>
           </div>
-          {user && <button className="signout-button" onClick={() => void handleLogout()}><LogOut size={15} /> Sign out</button>}
-          <div className="account-chip"><div className="avatar">{(user?.email?.[0] ?? 'Y').toLocaleUpperCase()}</div><div><strong>{user?.email ?? 'Personal account'}</strong><span>Private tracker</span></div><ShieldCheck size={15} /></div>
+          <button className="signout-button" aria-label="Sign out" title="Sign out" onClick={() => void handleLogout()}><LogOut size={15} /><span>Sign out</span></button>
+          <div className="account-chip"><div className="avatar">{(user.email[0] ?? 'Y').toLocaleUpperCase()}</div><div><strong>{user.email}</strong><span>Private tracker</span></div><ShieldCheck size={15} /></div>
         </div>
       </aside>
 
@@ -1044,6 +1273,7 @@ function App() {
                 <MetricCard label="Remaining" value={money(remaining)} detail="Income − spending − investments − savings" icon={<Wallet size={17} />} tone="green" />
                 <MetricCard label="Savings rate" value={`${Math.round(savingsRate)}%`} detail={totals.income ? `Of ${money(totals.income)} income` : 'Add income to calculate'} icon={<BarChart3 size={17} />} tone="sand" />
               </section>
+              {cards.length > 0 && <DuesPanel cards={cards} transactions={ledgerTransactions} today={toLocalDate(now)} free={totals.income - totals.spent - totals.invested - totals.saved} hasIncome={totals.income > 0} onPay={payCardBill} />}
               <div className="dashboard-grid">
                 <section className="panel trend-panel">
                   <PanelHeading title="Spending trend" subtitle="Your monthly expenses" />
@@ -1064,7 +1294,7 @@ function App() {
                 </section>
                 <section className="panel">
                   <PanelHeading title="Recent activity" subtitle="Latest entries in this period" action={<button className="text-button" onClick={() => setPage('transactions')}>View all <ArrowUpRight size={13} /></button>} />
-                  {latest.length ? <TransactionRows items={latest} onEdit={handleEdit} onDelete={(item) => void handleDelete(item)} /> : <EmptyState title="A fresh start" detail="Your transactions will show up here." />}
+                  {latest.length ? <TransactionRows cards={cards} items={latest} onEdit={handleEdit} onDelete={(item) => void handleDelete(item)} /> : <EmptyState title="A fresh start" detail="Your transactions will show up here." />}
                 </section>
               </div>
               <AskData question={askQuestion} setQuestion={setAskQuestion} answer={askAnswer} loading={isAsking} onSubmit={askData} />
@@ -1082,6 +1312,7 @@ function App() {
                   <span>Show</span>
                   <button className={transactionFilters.currentMonthSpending ? 'filter-chip active' : 'filter-chip'} onClick={() => setTransactionFilters({ ...transactionFilters, from: '', to: '', currentMonthSpending: true })}>Current month spending</button>
                   <button className={!transactionFilters.currentMonthSpending && !transactionFilters.from && !transactionFilters.to ? 'filter-chip active' : 'filter-chip'} onClick={() => setTransactionFilters({ ...transactionFilters, from: '', to: '', currentMonthSpending: false })}>All transactions</button>
+                  {cards.length > 0 && <button className={transactionFilters.paymentMode === '__credit' ? 'filter-chip active' : 'filter-chip'} aria-pressed={transactionFilters.paymentMode === '__credit'} onClick={() => setTransactionFilters({ ...transactionFilters, currentMonthSpending: false, paymentMode: transactionFilters.paymentMode === '__credit' ? '' : '__credit' })}>Credit card</button>}
                   <button className="filter-chip" onClick={() => { setTransactionFilters({ ...transactionFilters, currentMonthSpending: false }); document.querySelector('.transaction-filters')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}>Choose dates below</button>
                   <strong>{filteredTransactions.length} shown</strong>
                 </div>
@@ -1097,7 +1328,7 @@ function App() {
                     <label>Max amount<input type="number" min="0" value={transactionFilters.maxAmount} onChange={(event) => setTransactionFilters({ ...transactionFilters, maxAmount: event.target.value })} /></label>
                     <label>Type<select value={transactionFilters.kind} onChange={(event) => setTransactionFilters({ ...transactionFilters, kind: event.target.value })}><option value="">All types</option>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select></label>
                     <label>Category<select value={transactionFilters.category} onChange={(event) => setTransactionFilters({ ...transactionFilters, category: event.target.value })}><option value="">All categories</option><option value="__uncategorized">Uncategorized / none</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
-                    <label>Payment mode<select value={transactionFilters.paymentMode} onChange={(event) => setTransactionFilters({ ...transactionFilters, paymentMode: event.target.value })}><option value="">All modes</option><option value="__none">Not specified</option>{(['cash', 'upi', 'card', 'bank', 'other'] as PaymentMode[]).map((mode) => <option key={mode}>{mode}</option>)}</select></label>
+                    <label>Payment mode<select value={transactionFilters.paymentMode} onChange={(event) => setTransactionFilters({ ...transactionFilters, paymentMode: event.target.value })}><option value="">All modes</option><option value="__none">Not specified</option><option value="__credit">Credit card</option>{(['cash', 'upi', 'card', 'bank', 'other'] as PaymentMode[]).map((mode) => <option key={mode} value={mode}>{mode === 'card' ? 'debit card' : mode}</option>)}</select></label>
                     <label>Currency<select value={transactionFilters.currency} onChange={(event) => setTransactionFilters({ ...transactionFilters, currency: event.target.value })}><option value="">All currencies</option>{[...new Set(ledgerTransactions.map((item) => item.currency))].sort().map((currency) => <option key={currency}>{currency}</option>)}</select></label>
                     <label>Source<select value={transactionFilters.source} onChange={(event) => setTransactionFilters({ ...transactionFilters, source: event.target.value })}><option value="">All sources</option><option value="manual">Manual</option><option value="import">Import</option></select></label>
                     <label>Notes contains<input value={transactionFilters.notes} onChange={(event) => setTransactionFilters({ ...transactionFilters, notes: event.target.value })} /></label>
@@ -1106,7 +1337,7 @@ function App() {
                     <button className="text-button clear-filters" onClick={resetTransactionFilters}>Clear filters and show all</button>
                   </div>
                 </details>
-                {isLoading ? <EmptyState title="Loading transactions" detail="Syncing your private data." /> : filteredTransactions.length ? <EditableTransactionTable items={filteredTransactions} categories={categories} onSave={handleSaveTransactionRow} onDelete={(item) => void handleDelete(item)} /> : <EmptyState title="No matching transactions" detail="Choose another view or clear filters to see the full ledger." />}
+                {isLoading ? <EmptyState title="Loading transactions" detail="Syncing your private data." /> : filteredTransactions.length ? <EditableTransactionTable cards={cards} items={filteredTransactions} categories={categories} onSave={handleSaveTransactionRow} onDelete={(item) => void handleDelete(item)} /> : <EmptyState title="No matching transactions" detail="Choose another view or clear filters to see the full ledger." />}
               </section>
             </>
           )}
@@ -1154,17 +1385,20 @@ function App() {
               <section className="panel chart-wide"><PanelHeading title="Monthly expense trend" subtitle="Expenses for the selected analysis range and filters." />
                 {analysisChartTransactions.length ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the monthly trend." />}><ReactECharts option={analysisTrendOption} style={{ height: 245 }} notMerge /></Suspense> : <EmptyState title="Nothing to chart yet" detail="Your monthly expenses will appear here." />}
               </section>
+              {cards.length > 0 && <section className="panel chart-wide"><PanelHeading title="Cash and credit spending" subtitle="Expenses each month, split by whether a credit card paid." />
+                {analysisChartTransactions.length ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the split." />}><ReactECharts option={creditSplitOption} style={{ height: 245 }} notMerge /></Suspense> : <EmptyState title="Nothing to chart yet" detail="Your monthly expenses will appear here." />}
+              </section>}
               <section className="panel chart-wide"><PanelHeading title="Daily spending heatmap" subtitle="Calendar days are aligned Sunday to Saturday; darker cells indicate higher spending." />
                 {analysisChartTransactions.length ? <MonthlyHeatmap transactions={analysisChartTransactions} months={analysisRange === 'all' ? analysisMonthKeys.slice(-6) : analysisMonthKeys} /> : <EmptyState title="No daily entries yet" detail="The calendar will fill in as you record expenses." />}
               </section>
               <section className="panel pivot-panel"><PanelHeading title="Pivot analysis" subtitle="Drag fields into rows, columns, and values. Click a total to drill into transactions." />
-                {pivotRows.length ? <div className="pivot-scroll"><Suspense fallback={<EmptyState title="Loading pivot table" detail="Preparing interactive analysis." />}><PivotTableUI
+                {pivotRows.length ? <PivotAccessibility><Suspense fallback={<EmptyState title="Loading pivot table" detail="Preparing interactive analysis." />}><PivotTableUI
                   data={pivotRows}
                   onChange={(next) => setPivotState(next)}
                   {...pivotState}
                   tableOptions={{ clickCallback: (_event, _value, filters) => setPivotSelection(filters as Record<string, string>) }}
-                /></Suspense></div> : <EmptyState title="No transactions for analysis" detail="Add or import transactions to use the pivot table." />}
-                {Object.keys(pivotSelection).length > 0 && <div className="drilldown"><div className="drilldown-heading">Matching transactions <button className="text-button" onClick={() => setPivotSelection({})}>Clear filters <X size={12} /></button></div><TransactionRows items={drillRows} onEdit={handleEdit} onDelete={(item) => void handleDelete(item)} /></div>}
+                /></Suspense></PivotAccessibility> : <EmptyState title="No transactions for analysis" detail="Add or import transactions to use the pivot table." />}
+                {Object.keys(pivotSelection).length > 0 && <div className="drilldown"><div className="drilldown-heading">Matching transactions <button className="text-button" onClick={() => setPivotSelection({})}>Clear filters <X size={12} /></button></div><TransactionRows cards={cards} items={drillRows} onEdit={handleEdit} onDelete={(item) => void handleDelete(item)} /></div>}
               </section>
               <section className="insights-section"><PanelHeading title="Patterns noticed" subtitle="Signals from your transaction history" />
                 <div className="insight-grid">{insights.length ? insights.map((insight, index) => <div className={`insight-card ${insight.tone}`} key={`${insight.title}-${index}`}><div className="insight-dot" /><div><strong>{insight.title}</strong><p>{insight.description}</p></div></div>) : <div className="empty-inline"><CircleHelp size={17} /> Add more transaction history and we’ll surface recurring payments, spikes, duplicates, and budget overruns here.</div>}</div>
@@ -1186,12 +1420,12 @@ function App() {
               {importRows.length > 0 && <>
                 <div className="reconciliation"><div><span>File</span><strong>{importName}</strong></div><div><span>Rows ready</span><strong>{importRows.length}</strong></div><div><span>Source-reported total</span><strong>{importSourceTotal === null ? 'Not found' : money(importSourceTotal)}</strong></div><div><span>Preview total</span><strong>{money(importPreviewTotal(importRows))}</strong></div><div><span>Sheets</span><strong>{new Set(importRows.map((row) => row.sheet)).size}</strong></div><div><span>Difference</span><strong>{importSourceTotal === null ? '—' : money(importSourceTotal - importPreviewTotal(importRows))}</strong></div></div>
                 <p className="import-note">Recognized category aliases are mapped automatically. Choose a category for any unrecognized or blank category; transfers do not require one. Header totals in your source file are not treated as transactions.</p>
-                {importDuplicateIds.size > 0 && <label className="check-label"><input type="checkbox" checked={allowImportDuplicates} onChange={(event) => setAllowImportDuplicates(event.target.checked)} /> Import {importDuplicateIds.size} possible duplicate row(s) anyway</label>}
+                {importDuplicateIds.size > 0 && <p className="duplicate-warning">{importDuplicateIds.size} possible duplicate row(s). You will be asked to confirm before they are imported.</p>}
                 <div className="table-scroll"><table className="data-table"><thead><tr><th>Sheet</th><th>Date</th><th>Item</th><th>Amount</th><th>Type</th><th>Source category</th><th>Category</th><th>Payment</th></tr></thead><tbody>
-                  {importRows.slice(0, 100).map((row) => <tr className={importInvalidRowIds.has(row.id) ? 'import-row-invalid' : undefined} key={row.id}><td>{row.sheet}</td><td><input type="date" value={row.occurred_on} onChange={(event) => updateImportRow(row.id, 'occurred_on', event.target.value)} /></td><td><input value={row.item} onChange={(event) => updateImportRow(row.id, 'item', event.target.value)} />{importDuplicateIds.has(row.id) && <small className="duplicate-cell">Possible duplicate</small>}</td><td><input type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => updateImportRow(row.id, 'amount', Number(event.target.value))} /></td><td><select value={row.kind} onChange={(event) => updateImportRow(row.id, 'kind', event.target.value)}>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select></td><td>{row.source_category ?? '—'}</td><td><select value={row.category ?? ''} onChange={(event) => updateImportRow(row.id, 'category', event.target.value)}><option value="">Choose category</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></td><td><select value={row.payment_mode ?? ''} onChange={(event) => updateImportRow(row.id, 'payment_mode', event.target.value)}><option value="">—</option>{(['cash', 'upi', 'card', 'bank', 'other'] as PaymentMode[]).map((mode) => <option key={mode}>{mode}</option>)}</select></td></tr>)}
+                  {importRows.slice(0, 100).map((row) => <tr className={importInvalidRowIds.has(row.id) ? 'import-row-invalid' : undefined} key={row.id}><td>{row.sheet}</td><td><input type="date" value={row.occurred_on} onChange={(event) => updateImportRow(row.id, 'occurred_on', event.target.value)} /></td><td><input value={row.item} onChange={(event) => updateImportRow(row.id, 'item', event.target.value)} />{importDuplicateIds.has(row.id) && <small className="duplicate-cell">Possible duplicate</small>}</td><td><input type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => updateImportRow(row.id, 'amount', Number(event.target.value))} /></td><td><select value={row.kind} onChange={(event) => updateImportRow(row.id, 'kind', event.target.value)}>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select></td><td>{row.source_category ?? '—'}</td><td><select value={row.category ?? ''} onChange={(event) => updateImportRow(row.id, 'category', event.target.value)}><option value="">Choose category</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></td><td><PaymentSelect mode={row.payment_mode} cardId={row.card_id} kind={row.kind} cards={cards} emptyLabel="—" label="Payment" onChange={(value) => updateImportRowFields(row.id, value)} />{row.kind === 'transfer' && cards.length > 0 && <select aria-label="Bill paid to card" value={row.card_id ?? ''} onChange={(event) => updateImportRowFields(row.id, { card_id: event.target.value || null })}><option value="">Not a card bill</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.name}</option>)}</select>}</td></tr>)}
                 </tbody></table></div>
                 {importRows.length > 100 && <p className="import-note">Showing the first 100 rows for preview; all {importRows.length} rows will be imported.</p>}
-                <div className="import-actions"><strong>Reconciled total: {money(importPreviewTotal(importRows))}</strong><button className="button button-dark" onClick={() => void commitImport()} disabled={isSaving}>{isSaving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Import {importRows.length} rows</button></div>
+                <div className="import-actions"><strong>Reconciled total: {money(importPreviewTotal(importRows))}</strong><button className="button button-dark" onClick={commitImport} disabled={isSaving}>{isSaving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Import {importRows.length} rows</button></div>
               </>}
               <div className="privacy-callout"><ShieldCheck size={18} /><p><strong>Your file is only processed in this browser.</strong><span>Only reviewed transaction rows are saved to your account. The original workbook is not uploaded.</span></p></div>
             </section>
@@ -1219,10 +1453,11 @@ function App() {
           {page === 'settings' && (
             <div className="settings-layout">
               <section className="panel settings-panel"><PanelHeading title="Categories" subtitle="Edit the list used in transaction entry and reports." />
-                <div className="category-chips">{categories.map((category) => <span key={category}>{category}<button aria-label={`Rename ${category}`} title={`Rename ${category}`} onClick={() => { setEditingCategory(category); setCategoryDraft(category) }}><Pencil size={10} /></button></span>)}</div>
+                <div className="category-chips">{categories.map((category) => <span key={category}>{category}<button aria-label={`Rename ${category}`} title={`Rename ${category}`} onClick={() => { setEditingCategory(category); setCategoryDraft(category) }}><Pencil size={10} /></button>{category !== 'Salary' && category !== 'Savings' && <button aria-label={`Delete ${category}`} title={`Delete ${category}`} onClick={() => setDeletingCategory(category)}><Trash2 size={10} /></button>}</span>)}</div>
                 {editingCategory && <form className="inline-form category-rename-form" onSubmit={(event) => void renameUserCategory(event)}><input aria-label="New category name" value={categoryDraft} onChange={(event) => setCategoryDraft(event.target.value)} /><button className="button button-dark" type="submit"><Check size={14} /> Rename</button><button className="button button-outline" type="button" onClick={() => setEditingCategory(null)}>Cancel</button></form>}
                 <form className="inline-form" onSubmit={(event) => void addUserCategory(event)}><input value={newCategory} onChange={(event) => setNewCategory(event.target.value)} placeholder="New category name" /><button className="button button-dark" type="submit"><Plus size={15} /> Add</button></form>
               </section>
+              <CardSettings cards={cards} transactions={ledgerTransactions} today={toLocalDate(now)} onSave={saveCreditCard} onDelete={(card) => void removeCreditCard(card)} onAssign={(cardId, ids) => void linkToCard(cardId, ids)} />
               <section className="panel settings-panel"><PanelHeading title="Salary cycle" subtitle="Choose the day your monthly cycle begins (1–28)." />
                 <div className="inline-form"><label>Start day <select value={cycleStart} onChange={async (event) => {
                   const day = Number(event.target.value)
@@ -1247,9 +1482,41 @@ function App() {
           )}
           <footer className="page-footer"><span>PAISA · PRIVATE BY DESIGN</span><span>Asia/Kolkata · INR</span></footer>
         </div>
+        {deletingCategory && <DeleteCategoryDialog
+          name={deletingCategory}
+          others={categories.filter((category) => category !== deletingCategory)}
+          entries={transactions.filter((item) => item.category === deletingCategory).length}
+          budgets={budgets.filter((budget) => budget.category_name === deletingCategory).length}
+          onDelete={(moveTo) => void deleteUserCategory(deletingCategory, moveTo)}
+          onCancel={() => setDeletingCategory(null)}
+        />}
+        {duplicatePrompt && <DuplicateDialog
+          matches={duplicatePrompt.matches}
+          newLabel={duplicatePrompt.newLabel}
+          duplicateLabel={duplicatePrompt.duplicateLabel}
+          onNew={() => { setDuplicatePrompt(null); duplicatePrompt.onNew() }}
+          onDuplicate={() => { setDuplicatePrompt(null); duplicatePrompt.onDuplicate() }}
+          onCancel={() => { setDuplicatePrompt(null); duplicatePrompt.onCancel?.() }}
+        />}
       </main>
     </div>
   )
+}
+
+// react-pivottable renders its draggable chips as <li> outside any list, which
+// screen readers cannot interpret. Present each chip as a group instead.
+function PivotAccessibility({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+    const fix = () => root.querySelectorAll('li:not([role])').forEach((item) => item.setAttribute('role', 'group'))
+    fix()
+    const observer = new MutationObserver(fix)
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
+  return <div className="pivot-scroll" ref={ref} tabIndex={0} role="region" aria-label="Pivot table">{children}</div>
 }
 
 function MetricCard({ label, value, detail, icon, tone }: { label: string; value: string; detail: string; icon: ReactNode; tone: string }) {
@@ -1319,10 +1586,10 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
   return <div className="empty-state"><div className="empty-icon"><FileSpreadsheet size={17} /></div><strong>{title}</strong><p>{detail}</p></div>
 }
 
-function TransactionRows({ items, onEdit, onDelete }: { items: ExpenseTransaction[]; onEdit: (item: ExpenseTransaction) => void; onDelete: (item: ExpenseTransaction) => void }) {
-  return <div className="transaction-list">{items.map((item) => <div className="transaction-row" key={item.id}>
+function TransactionRows({ items, cards, onEdit, onDelete }: { cards: CreditCard[]; items: ExpenseTransaction[]; onEdit: (item: ExpenseTransaction) => void; onDelete: (item: ExpenseTransaction) => void }) {
+  return <div className="transaction-list">{items.map((item) => <div className={item.card_id && item.kind !== 'transfer' ? 'transaction-row credit-row' : 'transaction-row'} key={item.id}>
     <div className={`transaction-kind-icon ${item.kind}`}><TransactionIcon kind={item.kind} /></div>
-    <div className="transaction-main"><strong>{item.item}</strong><span>{item.category ?? item.kind} <i /> {item.payment_mode ?? 'payment not specified'}</span></div>
+    <div className="transaction-main"><strong>{item.item}</strong><span>{item.category ?? item.kind} <i /> {item.card_id ? 'card' : item.payment_mode ?? 'payment not specified'}</span><CreditBadge entry={item} cards={cards} /></div>
     <span className="transaction-date">{item.occurred_on}</span>
     <strong className={`transaction-amount ${item.kind === 'income' || item.kind === 'withdrawal' || item.kind === 'savings' ? 'positive' : ''}`}>{item.kind === 'income' || item.kind === 'withdrawal' || item.kind === 'savings' ? '+' : item.kind === 'expense' || item.kind === 'investment' ? '−' : ''}{money(item.amount)}</strong>
     <div className="row-actions"><button title="Edit transaction" aria-label={`Edit ${item.item}`} onClick={() => onEdit(item)}><Settings2 size={14} /></button><button title="Delete transaction" aria-label={`Delete ${item.item}`} onClick={() => onDelete(item)}><Trash2 size={14} /></button></div>
@@ -1330,11 +1597,12 @@ function TransactionRows({ items, onEdit, onDelete }: { items: ExpenseTransactio
 }
 
 function EditableTransactionTable({
-  items, categories, onSave, onDelete,
+  items, categories, cards, onSave, onDelete,
 }: {
+  cards: CreditCard[]
   items: ExpenseTransaction[]
   categories: string[]
-  onSave: (item: ExpenseTransaction) => Promise<void>
+  onSave: (item: ExpenseTransaction) => Promise<boolean>
   onDelete: (item: ExpenseTransaction) => void
 }) {
   const [draft, setDraft] = useState<ExpenseTransaction | null>(null)
@@ -1349,8 +1617,8 @@ function EditableTransactionTable({
     setSaving(true)
     setError('')
     try {
-      await onSave({ ...draft, item: draft.item.trim(), category: draft.kind === 'transfer' ? null : draft.category || null })
-      setDraft(null)
+      // false means the owner went back to keep editing.
+      if (await onSave({ ...draft, item: draft.item.trim(), category: draft.kind === 'transfer' ? null : draft.category || null })) setDraft(null)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to save this row.')
     } finally {
@@ -1366,12 +1634,19 @@ function EditableTransactionTable({
         const editing = draft?.id === item.id
         const row = editing ? draft : item
         if (!row) return null
-        return <tr key={item.id} className={editing ? 'ledger-editing' : undefined}>
+        return <tr key={item.id} className={[editing && 'ledger-editing', isCreditPurchase(item) && 'credit-row'].filter(Boolean).join(' ') || undefined}>
           <td>{editing ? <input aria-label="Date" type="date" value={row.occurred_on} onChange={(event) => setDraft({ ...row, occurred_on: event.target.value })} /> : <time dateTime={item.occurred_on}>{item.occurred_on}</time>}</td>
           <td>{editing ? <input aria-label="Item" value={row.item} onChange={(event) => setDraft({ ...row, item: event.target.value })} /> : <><strong>{item.item}</strong><small>{item.currency} · {item.source === 'import' ? 'Imported' : 'Manual'}</small></>}</td>
-          <td>{editing ? <select aria-label="Type" value={row.kind} onChange={(event) => setDraft({ ...row, kind: event.target.value as TransactionKind, category: event.target.value === 'transfer' ? null : row.category })}>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select> : <span className={`ledger-kind ${item.kind}`}>{item.kind}</span>}</td>
+          <td>{editing ? <select aria-label="Type" value={row.kind} onChange={(event) => {
+            const kind = event.target.value as TransactionKind
+            const payment_mode = kind === 'transfer' && row.payment_mode === 'card' ? null : row.card_id && kind !== 'transfer' ? 'card' : row.payment_mode
+            setDraft({ ...row, kind, payment_mode, category: kind === 'transfer' ? null : row.category })
+          }}>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select> : <span className={`ledger-kind ${item.kind}`}>{item.kind}</span>}</td>
           <td>{editing ? <select aria-label="Category" value={row.category ?? ''} disabled={row.kind === 'transfer'} onChange={(event) => setDraft({ ...row, category: event.target.value || null })}><option value="">Uncategorized</option>{categories.map((category) => <option key={category}>{category}</option>)}</select> : item.category ?? '—'}</td>
-          <td>{editing ? <select aria-label="Payment mode" value={row.payment_mode ?? ''} onChange={(event) => setDraft({ ...row, payment_mode: (event.target.value || null) as PaymentMode | null })}><option value="">Not set</option>{(['cash', 'upi', 'card', 'bank', 'other'] as PaymentMode[]).map((mode) => <option key={mode}>{mode}</option>)}</select> : item.payment_mode ?? '—'}</td>
+          <td>{editing ? <>
+            <PaymentSelect label="Payment mode" mode={row.payment_mode} cardId={row.card_id} kind={row.kind} cards={cards} emptyLabel="Not set" onChange={(value) => setDraft({ ...row, ...value })} />
+            {row.kind === 'transfer' && cards.length > 0 && <select aria-label="Bill paid to card" value={row.card_id ?? ''} onChange={(event) => setDraft({ ...row, card_id: event.target.value || null })}><option value="">Not a card bill</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.name}</option>)}</select>}
+          </> : <>{item.card_id ? <CreditBadge entry={item} cards={cards} /> : item.payment_mode === 'card' ? 'debit card' : item.payment_mode ?? '—'}</>}</td>
           <td className="amount-column">{editing ? <input aria-label="Amount" type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => setDraft({ ...row, amount: Number(event.target.value) })} /> : <strong>{money(item.amount)}</strong>}</td>
           <td>{editing ? <input aria-label="Notes" value={row.notes ?? ''} onChange={(event) => setDraft({ ...row, notes: event.target.value || null })} /> : item.notes || '—'}</td>
           <td><div className="ledger-actions">{editing ? <>

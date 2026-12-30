@@ -135,6 +135,14 @@ Restore into a separately prepared database after stopping the app. A backup sho
    ```
 
    It adds Savings, corrects the category kinds, and reclassifies the two identified credit-card bill entries as transfers; it does not delete data. New databases already include the Savings kind in `db/init.sql`.
+
+   **Credit cards** need one more migration on an existing database, applied **before** running the updated app (without it, transactions will not load):
+
+   ```powershell
+   Get-Content -Raw .\db\migrations\20261229_add_credit_cards.sql | docker compose exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U paisa_admin -d paisa -f -'
+   ```
+
+   For a hosted database such as Neon, run the same file in its SQL editor before deploying. If the app connects as a role other than `paisa_app` that does not own the tables, grant it access to `credit_cards`. The migration is safe to run more than once.
 10. Open the same HTTPS URL on another device and sign in with the owner account to verify database sync.
 11. Install the PWA from the browser's install/Add to Home Screen control. Installation on a phone requires HTTPS (except localhost on the same device).
 

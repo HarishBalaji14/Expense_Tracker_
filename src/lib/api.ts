@@ -1,4 +1,4 @@
-import type { ExpenseTransaction, PaymentMode, TransactionKind } from './types'
+import type { CreditCard, ExpenseTransaction, PaymentMode, TransactionKind } from './types'
 
 export interface User {
   id: string
@@ -34,6 +34,13 @@ export const defaultCategories = [
   'Salary', 'Other income',
 ]
 
+let onUnauthorized: (() => void) | null = null
+
+/** Called whenever the server says the session is no longer valid. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
@@ -47,6 +54,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const payload = await response.json().catch(() => ({})) as { error?: string }
+  if (response.status === 401 && path !== '/api/session/login') onUnauthorized?.()
   if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`)
   return payload as T
 }
@@ -141,6 +149,28 @@ export async function renameCategory(oldName: string, newName: string, _userId?:
     method: 'POST',
     body: JSON.stringify({ oldName, newName: normalized }),
   })
+}
+
+export async function deleteCategory(name: string, moveTo: string | null): Promise<void> {
+  await request<{ ok: boolean }>('/api/categories/delete', { method: 'POST', body: JSON.stringify({ name, moveTo }) })
+}
+
+export async function loadCards(): Promise<CreditCard[]> {
+  const { cards } = await request<{ cards: CreditCard[] }>('/api/cards')
+  return cards
+}
+
+/** Creates the card, or updates it when it already has an id. */
+export async function saveCard(card: Omit<CreditCard, 'id'> & { id?: string }): Promise<void> {
+  await request('/api/cards', { method: card.id ? 'PUT' : 'POST', body: JSON.stringify(card) })
+}
+
+export async function deleteCard(id: string): Promise<void> {
+  await request('/api/cards', { method: 'DELETE', body: JSON.stringify({ id }) })
+}
+
+export async function assignToCard(cardId: string, ids: string[]): Promise<void> {
+  await request('/api/card-assignments', { method: 'POST', body: JSON.stringify({ card_id: cardId, ids }) })
 }
 
 export async function loadBudgets(_userId?: string): Promise<Budget[]> {
