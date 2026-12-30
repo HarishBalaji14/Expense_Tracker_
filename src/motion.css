@@ -1,0 +1,111 @@
+/* Motion, after iOS. Only transform, translate, scale and opacity move, and
+   all of it is off when the device asks for reduced motion. */
+:root {
+  --ease-ios: cubic-bezier(.32, .72, 0, 1);
+  --spring: cubic-bezier(.34, 1.4, .5, 1);
+}
+
+/* The highlight that slides to the page you choose. */
+@media (min-width: 781px) { .side-nav { position: relative; } }
+.nav-indicator { background: #2b5542; border-radius: 8px; height: 43px; left: 0; pointer-events: none; position: absolute; right: 0; top: 0; transform: translateY(calc(var(--tab) * 47px)); }
+.side-nav .nav-item { height: 43px; position: relative; z-index: 1; }
+.side-nav .nav-item.active { background: transparent; }
+
+.topbar { backdrop-filter: saturate(180%) blur(14px); position: sticky; top: 0; z-index: 10; }
+.app-shell.scrolled .topbar { box-shadow: 0 4px 18px rgba(30, 48, 37, .08); }
+
+.toast { box-shadow: 0 12px 30px rgba(30, 48, 37, .16); left: 50%; margin: 0; max-width: min(520px, calc(100% - 24px)); position: fixed; top: 72px; transform: translateX(-50%); width: max-content; gap: 12px; z-index: 30; }
+
+.ledger-table tbody tr, .transaction-row { touch-action: pan-y; }
+.swipe-hint { display: none; }
+
+@media (max-width: 780px) {
+  .side-nav { overflow: visible; }
+  .nav-indicator { background: var(--green-pale); border-radius: 12px; bottom: calc(4px + env(safe-area-inset-bottom)); height: 52px; left: 2px; right: auto; top: auto; transform: translateX(calc(var(--tab) * 100%)); width: calc((100% - 4px) / 6); }
+  .side-nav .nav-item { height: auto; }
+  .side-nav .nav-item.active { background: transparent; }
+  .side-nav { background: rgba(255, 255, 255, .86); backdrop-filter: saturate(180%) blur(18px); }
+  .topbar { background: rgba(245, 244, 239, .82); border-bottom-color: transparent; }
+  .app-shell.scrolled .topbar { border-bottom-color: var(--line); }
+  /* Large title that hands over to the bar as you scroll. */
+  .page-heading h1 { clip-path: none; font-size: 30px; height: auto; margin: 0 0 4px; overflow: visible; position: static; white-space: normal; width: auto; }
+  .breadcrumb .title-short { opacity: 0; translate: 0 6px; }
+  .app-shell.scrolled .breadcrumb .title-short { opacity: 1; translate: 0 0; }
+  .toast { top: 62px; }
+  .swipe-hint { color: #616a62; display: block; font-size: 12px; margin: 0 0 8px; }
+  .ledger-table tbody tr.swiping, .transaction-row.swiping { user-select: none; }
+  .swipe-delete { background: #fbefec; }
+  .swipe-edit { background: #ebf4e9; }
+  .swipe-delete.swipe-ready { background: #f3cfc7; }
+  .swipe-edit.swipe-ready { background: #cfe6c9; }
+  /* Dialogs rise from the bottom as sheets. */
+  dialog.duplicate-dialog[open] { border-radius: 20px 20px 0 0; margin: auto 0 0; max-width: 100%; padding-bottom: calc(20px + env(safe-area-inset-bottom)); width: 100%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+
+  .nav-indicator { transition: transform .42s var(--spring); }
+  .nav-item svg { transition: transform .35s var(--spring); }
+  .nav-item.active svg { transform: scale(1.18); }
+
+  .topbar { transition: box-shadow .25s ease, border-color .25s ease; }
+  .breadcrumb .title-short { transition: opacity .25s var(--ease-ios), translate .25s var(--ease-ios); }
+
+  /* Pages push in from the side you are heading to. */
+  .content-wrap { animation: none; }
+  .content-wrap > * { animation: rise .5s var(--ease-ios) backwards; }
+  .content-wrap[data-dir="forward"] > * { animation-name: push-forward; }
+  .content-wrap[data-dir="back"] > * { animation-name: push-back; }
+  .content-wrap > :nth-child(2) { animation-delay: 40ms; }
+  .content-wrap > :nth-child(3) { animation-delay: 80ms; }
+  .content-wrap > :nth-child(4) { animation-delay: 120ms; }
+  .content-wrap > :nth-child(5) { animation-delay: 160ms; }
+  .content-wrap > :nth-child(n+6) { animation-delay: 200ms; }
+  .app-shell { overflow-x: clip; }
+
+  /* Lists deal themselves in; a newly saved entry arrives the same way. */
+  .transaction-row, .ledger-table tbody tr, .category-legend li { animation: row-in .4s var(--ease-ios) backwards; }
+  :is(.transaction-row, .ledger-table tbody tr, .category-legend li):nth-child(2) { animation-delay: 35ms; }
+  :is(.transaction-row, .ledger-table tbody tr, .category-legend li):nth-child(3) { animation-delay: 70ms; }
+  :is(.transaction-row, .ledger-table tbody tr, .category-legend li):nth-child(4) { animation-delay: 105ms; }
+  :is(.transaction-row, .ledger-table tbody tr, .category-legend li):nth-child(5) { animation-delay: 140ms; }
+  :is(.transaction-row, .ledger-table tbody tr, .category-legend li):nth-child(n+6) { animation-delay: 175ms; }
+  .transaction-row:not(.swiping), .ledger-table tbody tr:not(.swiping) { transition: transform .35s var(--spring), background-color .2s ease; }
+
+  .metric-card, .dues-figures > div { animation: pop .5s var(--spring) backwards; }
+  :is(.metric-card, .dues-figures > div):nth-child(2) { animation-delay: 60ms; }
+  :is(.metric-card, .dues-figures > div):nth-child(3) { animation-delay: 120ms; }
+  :is(.metric-card, .dues-figures > div):nth-child(4) { animation-delay: 180ms; }
+
+  .toast { animation: banner-in .45s var(--spring); }
+  .preview-list, .salary-editor, .salary-prompt, .drilldown, .ask-answer, details[open] > :not(summary) { animation: rise .35s var(--ease-ios); }
+  dialog[open] { animation: dialog-in .35s var(--ease-ios); }
+  dialog[open]::backdrop { animation: fade-in .3s ease; }
+
+  /* Press and hover feedback. */
+  .button, .filter-chip, .icon-button, .category-chips span, .text-button, .ledger-actions button, .row-actions button { transition: transform .25s var(--spring), background-color .2s ease, border-color .2s ease; }
+  .button:active:not(:disabled), .icon-button:active, .filter-chip:active, .text-button:active, .ledger-actions button:active, .row-actions button:active { transform: scale(.92); }
+  .filter-chip.active { animation: pop .35s var(--spring); }
+  .drop-zone:hover svg { animation: bob .9s ease-in-out infinite alternate; }
+}
+
+/* Panels settle into place as you scroll to them, and a line under the bar shows how far you are. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .dashboard-grid > .panel, .settings-layout > .panel, .insight-card { animation: settle linear both; animation-range: entry 0% entry 45%; animation-timeline: view(); }
+    .topbar::after { animation: grow-x linear both; animation-timeline: scroll(root); background: var(--green); bottom: -1px; content: ""; height: 2px; left: 0; position: absolute; transform-origin: left; width: 100%; }
+  }
+}
+
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+@keyframes push-forward { from { opacity: 0; translate: 36px 0; } }
+@keyframes push-back { from { opacity: 0; translate: -36px 0; } }
+@keyframes row-in { from { opacity: 0; translate: 0 10px; } }
+@keyframes pop { from { opacity: 0; scale: .92; } }
+@keyframes banner-in { from { opacity: 0; translate: 0 -24px; scale: .94; } }
+@keyframes dialog-in { from { opacity: 0; translate: 0 48px; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes settle { from { translate: 0 28px; scale: .97; } }
+@keyframes grow-x { from { transform: scaleX(0); } }
+@keyframes bob { to { translate: 0 -5px; } }

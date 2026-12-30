@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import 'react-pivottable/pivottable.css'
 import {
   ArrowDownLeft, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, CircleHelp,
@@ -7,6 +7,7 @@ import {
   Pencil, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Wallet, X,
 } from 'lucide-react'
 import './App.css'
+import './motion.css'
 import {
   addCategory, defaultCategories, deleteCategory, getCurrentUser, loadBudgets, loadCategories, loadCorrections,
   loadCycleStartDay, loadKeywordRules, loadSummary, loadTransactions, parseUnknownPhrase,
@@ -18,6 +19,8 @@ import { calculateTotals, duplicateCandidates, questionFilter } from './lib/acco
 import { assignCard, cardSummary, isCreditPurchase } from './lib/cards'
 import { toCsv } from './lib/csv'
 import { daysLeftInPeriod, formatDate } from './lib/dates'
+import { CountUp } from './CountUp'
+import { reducedMotion, useScrolled, useSwipeRows } from './lib/motion'
 import { CardSettings, CreditBadge, DuesPanel, PaymentSelect } from './CreditCards'
 import { DeleteCategoryDialog } from './DeleteCategoryDialog'
 import { DuplicateDialog } from './DuplicateDialog'
@@ -193,7 +196,15 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
   const [budgets, setBudgets] = useState<Budget[]>([])
   const [cycleStart, setCycleStart] = useState(1)
   const [page, setPage] = useState<Page>('overview')
-  useEffect(() => { window.scrollTo(0, 0) }, [page])
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }) }, [page])
+  // Which side the new page arrives from.
+  const [turn, setTurn] = useState<{ page: Page; dir?: 'forward' | 'back' }>({ page: 'overview' })
+  if (turn.page !== page) {
+    const order: Page[] = ['overview', 'transactions', 'analysis', 'import', 'rules', 'settings']
+    setTurn({ page, dir: order.indexOf(page) > order.indexOf(turn.page) ? 'forward' : 'back' })
+  }
+  const scrolled = useScrolled(44)
+  useSwipeRows()
   const [period, setPeriod] = useState<'month' | 'cycle'>('month')
   const [phrase, setPhrase] = useState('')
   const [preview, setPreview] = useState<PreviewEntry[]>([])
@@ -1000,6 +1011,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
   const analysisTotals = useMemo(() => calculateTotals(analysisTransactions), [analysisTransactions])
   const categoryOption = {
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c} · {d}%' },
+    animation: !reducedMotion(),
     color: CATEGORY_COLORS,
     series: [{ type: 'pie', radius: ['55%', '78%'], avoidLabelOverlap: true, label: { show: false }, data: categoryChart }],
   }
@@ -1214,14 +1226,15 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
   ]
 
   return (
-    <div className="app-shell">
+    <div className={scrolled ? 'app-shell scrolled' : 'app-shell'}>
       <aside className="sidebar">
         <div className="sidebar-inner">
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span><span className="brand-dot" /></div>
         <div className="side-label">YOUR MONEY</div>
-        <nav className="side-nav">
+        <nav className="side-nav" style={{ '--tab': navItems.findIndex((item) => item.id === page) } as CSSProperties}>
+          <span className="nav-indicator" aria-hidden="true" />
           {navItems.map(({ id, label, short, icon: Icon }) => (
-            <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>
+            <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => page === id ? window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }) : setPage(id)}>
               <Icon size={18} strokeWidth={1.8} /><span className="nav-label">{label}</span><span className="nav-short" aria-hidden="true">{short}</span>{id === 'rules' && corrections.length > 0 && <span className="nav-count">{corrections.length}</span>}
             </button>
           ))}
@@ -1248,7 +1261,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
           </div>
         </header>
 
-        <div className="content-wrap" key={page}>
+        <div className="content-wrap" key={page} data-dir={turn.dir}>
           {(activeMessage || errorMessage) && <div className={errorMessage ? 'toast toast-error' : 'toast'} role="status">{errorMessage || activeMessage}<button onClick={() => { setErrorMessage(''); setActiveMessage('') }} aria-label="Dismiss"><X size={14} /></button></div>}
           <div className="page-heading">
             <div><h1>{pageTitle[page]}</h1><p>{period === 'month' ? 'This month' : 'This salary cycle'}: {formatDate(periodStart)} to {formatDate(periodEnd)}</p></div>
@@ -1274,10 +1287,10 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
                 <button className="salary-dismiss" aria-label="Dismiss salary reminder" title="Dismiss" onClick={() => setSalaryPromptDismissed(true)}><X size={15} /></button>
               </section>}
               <section className="metric-grid">
-                <MetricCard label="Spent" value={money(totals.spent)} detail={`${currentTransactions.filter((item) => item.kind === 'expense').length} expenses`} icon={<ArrowUpRight size={17} />} tone="rose" />
-                <MetricCard label="Investments + savings" value={money(totals.invested + totals.saved)} detail={`${money(totals.invested)} invested · ${money(totals.saved)} saved`} icon={<ArrowDownLeft size={17} />} tone="violet" />
-                <MetricCard label="Remaining" value={money(remaining)} detail="Income − spending − investments − savings" icon={<Wallet size={17} />} tone="green" />
-                <MetricCard label="Savings rate" value={`${Math.round(savingsRate)}%`} detail={totals.income ? `Of ${money(totals.income)} income` : 'Add income to calculate'} icon={<BarChart3 size={17} />} tone="sand" />
+                <MetricCard label="Spent" value={<CountUp value={totals.spent} format={money} />} detail={`${currentTransactions.filter((item) => item.kind === 'expense').length} expenses`} icon={<ArrowUpRight size={17} />} tone="rose" />
+                <MetricCard label="Investments + savings" value={<CountUp value={totals.invested + totals.saved} format={money} />} detail={`${money(totals.invested)} invested · ${money(totals.saved)} saved`} icon={<ArrowDownLeft size={17} />} tone="violet" />
+                <MetricCard label="Remaining" value={<CountUp value={remaining} format={money} />} detail="Income − spending − investments − savings" icon={<Wallet size={17} />} tone="green" />
+                <MetricCard label="Savings rate" value={<CountUp value={savingsRate} format={(rate) => `${Math.round(rate)}%`} />} detail={totals.income ? `Of ${money(totals.income)} income` : 'Add income to calculate'} icon={<BarChart3 size={17} />} tone="sand" />
               </section>
               {cards.length > 0 && <DuesPanel cards={cards} transactions={ledgerTransactions} today={toLocalDate(now)} free={totals.income - totals.spent - totals.invested - totals.saved} hasIncome={totals.income > 0} onPay={payCardBill} />}
               <div className="dashboard-grid">
@@ -1287,7 +1300,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
                 </section>
                 <section className="panel safe-panel">
                   <PanelHeading title="Safe to spend" subtitle="At your current pace" />
-                  <div className="safe-number">{money(safePerDay)}<span>/day</span></div>
+                  <div className="safe-number"><CountUp value={safePerDay} format={money} /><span>/day</span></div>
                   <div className="safe-progress"><span style={{ width: `${Math.min(100, totals.income ? totals.spent / totals.income * 100 : 0)}%` }} /></div>
                   <div className="safe-foot"><span>Spent {money(totals.spent)}</span><span>{daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left</span></div>
                   <div className="safe-note"><ShieldCheck size={15} /> Based on income recorded in this period, less spending, investments, and recorded savings.</div>
@@ -1525,7 +1538,7 @@ function PivotAccessibility({ children }: { children: ReactNode }) {
   return <div className="pivot-scroll" ref={ref} tabIndex={0} role="region" aria-label="Pivot table">{children}</div>
 }
 
-function MetricCard({ label, value, detail, icon, tone }: { label: string; value: string; detail: string; icon: ReactNode; tone: string }) {
+function MetricCard({ label, value, detail, icon, tone }: { label: string; value: ReactNode; detail: string; icon: ReactNode; tone: string }) {
   return <section className="metric-card"><div className={`metric-icon ${tone}`}>{icon}</div><span className="metric-label">{label}</span><strong className="metric-value">{value}</strong><span className="metric-detail">{detail}</span></section>
 }
 
@@ -1640,6 +1653,7 @@ function EditableTransactionTable({
   }
 
   return <div className="editable-table-wrap">
+    <p className="swipe-hint">Swipe an entry left to delete it, right to edit it.</p>
     {error && <p className="error-text table-error">{error}</p>}
     <table className="ledger-table">
       <thead><tr><th>Date</th><th>Transaction</th><th>Type</th><th>Category</th><th>Payment</th><th className="amount-column">Amount</th><th>Notes</th><th aria-label="Actions" /></tr></thead>

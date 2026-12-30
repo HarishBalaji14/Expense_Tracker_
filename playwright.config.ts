@@ -14,6 +14,8 @@ export default defineConfig({
   globalTeardown: './tests/e2e/teardown.mjs',
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    // Checks read the settled page; motion.spec.ts turns animation back on.
+    contextOptions: { reducedMotion: 'reduce' },
     channel,
     timezoneId: 'Asia/Kolkata',
     locale: 'en-IN',
