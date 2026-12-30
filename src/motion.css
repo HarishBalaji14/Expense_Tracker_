@@ -7,8 +7,8 @@
 
 /* The highlight that slides to the page you choose. */
 @media (min-width: 781px) { .side-nav { position: relative; } }
-.nav-indicator { background: #2b5542; border-radius: 8px; height: 43px; left: 0; pointer-events: none; position: absolute; right: 0; top: 0; transform: translateY(calc(var(--tab) * 47px)); }
-.side-nav .nav-item { height: 43px; position: relative; z-index: 1; }
+.nav-indicator { background: #2b5542; border-radius: 8px; height: 46px; left: 0; pointer-events: none; position: absolute; right: 0; top: 0; transform: translateY(calc(var(--tab) * 50px)); }
+.side-nav .nav-item { height: 46px; position: relative; z-index: 1; }
 .side-nav .nav-item.active { background: transparent; }
 
 .topbar { backdrop-filter: saturate(180%) blur(14px); position: sticky; top: 0; z-index: 10; }
@@ -47,7 +47,7 @@
 
   .nav-indicator { transition: transform .42s var(--spring); }
   .nav-item svg { transition: transform .35s var(--spring); }
-  .nav-item.active svg { transform: scale(1.18); }
+  .nav-item.active svg { transform: scale(1.08); }
 
   .topbar { transition: box-shadow .25s ease, border-color .25s ease; }
   .breadcrumb .title-short { transition: opacity .25s var(--ease-ios), translate .25s var(--ease-ios); }

@@ -1225,12 +1225,22 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
     { id: 'settings', label: 'Settings', short: 'Settings', icon: Settings2 },
   ]
 
+  function startEntry() {
+    if (page !== 'overview') setPage('overview')
+    // The entry box mounts with the page, so wait for it before moving there.
+    window.setTimeout(() => {
+      const box = document.getElementById('phrase-input')
+      box?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' })
+      box?.focus({ preventScroll: true })
+    }, 60)
+  }
+
   return (
     <div className={scrolled ? 'app-shell scrolled' : 'app-shell'}>
       <aside className="sidebar">
         <div className="sidebar-inner">
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span><span className="brand-dot" /></div>
-        <div className="side-label">YOUR MONEY</div>
+        <button className="new-entry" onClick={startEntry}><Plus size={17} /> New entry</button>
         <nav className="side-nav" style={{ '--tab': navItems.findIndex((item) => item.id === page) } as CSSProperties}>
           <span className="nav-indicator" aria-hidden="true" />
           {navItems.map(({ id, label, short, icon: Icon }) => (
@@ -1240,12 +1250,21 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="sync-status connected">
-            <Cloud size={15} />
-            <div><strong>PostgreSQL sync</strong><span>Connected to your server</span></div>
+          <div className="glance">
+            <span className="glance-label">{period === 'month' ? 'Left this month' : 'Left this cycle'}</span>
+            {totals.income > 0 ? <>
+              <strong className={remaining < 0 ? 'glance-figure over' : 'glance-figure'}>{money(remaining)}</strong>
+              <div className="glance-bar" aria-hidden="true">
+                {([['spent', totals.spent], ['kept', totals.invested + totals.saved], ['left', Math.max(remaining, 0)]] as const).map(([part, amount]) => <span key={part} className={`flow-${part}`} style={{ flexGrow: amount }} />)}
+              </div>
+              <span className="glance-note">of {money(totals.income)} income</span>
+            </> : <span className="glance-note">Add your salary to see what is left.</span>}
           </div>
-          <button className="signout-button" aria-label="Sign out" title="Sign out" onClick={() => void handleLogout()}><LogOut size={15} /><span>Sign out</span></button>
-          <div className="account-chip"><div className="avatar">{(user.email[0] ?? 'Y').toLocaleUpperCase()}</div><div><strong>{user.email}</strong><span>Private tracker</span></div><ShieldCheck size={15} /></div>
+          <div className="account-chip">
+            <div className="avatar">{(user.email[0] ?? 'Y').toLocaleUpperCase()}</div>
+            <div><strong title={user.email}>{user.email}</strong><span>Synced to your server</span></div>
+            <button className="signout-button" aria-label="Sign out" title="Sign out" onClick={() => void handleLogout()}><LogOut size={16} /></button>
+          </div>
         </div>
         </div>
       </aside>
@@ -1261,7 +1280,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
           </div>
         </header>
 
-        <div className="content-wrap" key={page} data-dir={turn.dir}>
+        <div className="content-wrap" key={page} data-page={page} data-dir={turn.dir}>
           {(activeMessage || errorMessage) && <div className={errorMessage ? 'toast toast-error' : 'toast'} role="status">{errorMessage || activeMessage}<button onClick={() => { setErrorMessage(''); setActiveMessage('') }} aria-label="Dismiss"><X size={14} /></button></div>}
           <div className="page-heading">
             <div><h1>{pageTitle[page]}</h1><p>{period === 'month' ? 'This month' : 'This salary cycle'}: {formatDate(periodStart)} to {formatDate(periodEnd)}</p></div>

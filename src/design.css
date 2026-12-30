@@ -18,14 +18,12 @@
 
 html, body { overflow-x: clip; }
 .app-shell, .main-content { background: var(--sheet); }
-.content-wrap { max-width: 1120px; }
+.content-wrap { max-width: 1560px; }
 .topbar { background: color-mix(in oklab, var(--sheet) 82%, transparent); border-bottom-color: transparent; }
 .app-shell.scrolled .topbar { border-bottom-color: var(--rule); box-shadow: none; }
 .page-heading { margin-bottom: 26px; }
 .page-heading h1 { color: var(--text); font-family: var(--font-display); font-size: 40px; letter-spacing: -.02em; line-height: 1.1; min-width: 0; overflow-wrap: break-word; }
 .page-heading p { color: var(--quiet); font-size: 14px; }
-.side-label { font-size: 13px; letter-spacing: 0; }
-.side-label::first-letter { text-transform: uppercase; }
 
 .page-heading h1, .panel-heading h2, .dues-panel h2, .ask-content h2 { text-wrap: balance; }
 .pace .safe-number, .dues-figures strong, .statement .metric-value { font-variant-numeric: tabular-nums; }
@@ -111,10 +109,58 @@ html, body { overflow-x: clip; }
 /* Settings and rules: the subject on the left, its controls on the right. */
 .settings-layout { gap: 0; grid-template-columns: minmax(0, 1fr); }
 .card-settings { grid-column: auto; }
-@media (min-width: 1000px) {
+@media (min-width: 1000px) and (max-width: 1179px) {
   .settings-layout > .settings-panel { column-gap: 40px; display: grid; grid-template-columns: 250px minmax(0, 1fr); align-content: start; }
   .settings-layout > .settings-panel > * { grid-column: 2; min-width: 0; }
   .settings-layout > .settings-panel > .panel-heading { grid-column: 1; grid-row: 1 / span 20; }
+}
+
+/* Wide screens: two sections to a row. */
+@media (min-width: 1180px) {
+  .content-wrap { align-content: start; column-gap: 40px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .content-wrap > * { grid-column: 1 / -1; min-width: 0; }
+
+  .content-wrap > .statement { align-self: start; grid-column: span 7; }
+  .content-wrap > .entry-card { display: flex; flex-direction: column; grid-column: span 5; margin-bottom: 22px; }
+  .entry-card > form { display: flex; flex: 1; flex-direction: column; }
+  .entry-card textarea { flex: 1; min-height: 110px; }
+  /* Half a row is too narrow for three fields: two keeps dates and card names whole. */
+  .entry-card .preview-entry .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .content-wrap > .dues-panel { grid-column: span 6; }
+  .content-wrap > .dues-panel + .dashboard-grid { align-content: start; grid-column: span 6; }
+
+  .content-wrap > .chart-wide { grid-column: span 6; }
+  .content-wrap > .chart-wide ~ .chart-wide ~ .chart-wide { grid-column: 1 / -1; }
+
+  .content-wrap > .settings-layout { columns: 2; column-gap: 40px; display: block; }
+  .settings-layout > .settings-panel { break-inside: avoid; }
+}
+
+/* The sidebar. */
+.glance, .new-entry { display: none; }
+@media (min-width: 781px) {
+  .sidebar { background: linear-gradient(180deg, var(--forest), var(--forest-deep)); }
+  .new-entry { align-items: center; background: color-mix(in oklab, var(--on-forest) 9%, transparent); border: 1px solid color-mix(in oklab, var(--on-forest) 16%, transparent); border-radius: 14px; color: var(--on-forest); display: flex; flex: none; font-size: 14px; font-weight: 600; gap: 9px; justify-content: center; margin: 30px 0 20px; min-height: 46px; }
+  .new-entry:hover { background: color-mix(in oklab, var(--on-forest) 16%, transparent); }
+  .side-nav .nav-item { border-radius: 14px; color: var(--on-forest-quiet); padding: 0 8px; }
+  .side-nav .nav-item svg { background: color-mix(in oklab, var(--on-forest) 9%, transparent); border-radius: 10px; box-sizing: content-box; flex: none; padding: 7px; }
+  .side-nav .nav-item:hover { background: color-mix(in oklab, var(--on-forest) 7%, transparent); color: var(--on-forest); }
+  .side-nav .nav-item.active { background: transparent; color: var(--forest-deep); }
+  .side-nav .nav-item.active svg { background: var(--forest); color: var(--lime); }
+  .side-nav .nav-item.active span:nth-child(2) { font-weight: 700; }
+  .nav-indicator { background: var(--lime); border-radius: 14px; }
+  .sidebar-bottom { padding-top: 24px; }
+  .glance { background: color-mix(in oklab, var(--on-forest) 7%, transparent); border-radius: 18px; display: grid; gap: 6px; margin-bottom: 16px; padding: 16px; }
+  .glance-label, .glance-note { color: var(--on-forest-quiet); font-size: 12px; }
+  .glance-figure { color: var(--lime); font-family: var(--font-display); font-size: 26px; font-variant-numeric: tabular-nums; font-weight: 500; overflow-wrap: anywhere; }
+  .glance-figure.over { color: var(--amber); }
+  .glance-bar { background: var(--forest-deep); border-radius: 99px; display: flex; gap: 2px; height: 7px; overflow: hidden; }
+  .glance-bar span { flex-basis: 0; min-width: 0; }
+  .account-chip { border-top: 0; padding: 0 2px; }
+  .account-chip > div:nth-child(2) { flex: 1; }
+  .account-chip .signout-button { border-radius: 10px; flex: none; height: 36px; justify-content: center; margin: 0; width: 36px; }
+  .account-chip .signout-button:hover { background: color-mix(in oklab, var(--on-forest) 10%, transparent); color: var(--on-forest); }
 }
 
 /* Signing in. */
@@ -130,6 +176,8 @@ html, body { overflow-x: clip; }
 
 @media (max-width: 780px) {
   .page-heading h1 { font-size: 32px; }
+  /* Room for both row buttons, so Edit does not sit on the amount. */
+  .transaction-row { grid-template-columns: 29px minmax(65px, 1fr) auto auto; }
   .statement { border-radius: 22px; padding: 22px 18px 20px; }
   .statement .metric-grid { column-gap: 14px; }
   .statement .metric-value { font-size: 21px; }
