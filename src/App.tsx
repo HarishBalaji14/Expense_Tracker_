@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import 'react-pivottable/pivottable.css'
 import {
   ArrowDownLeft, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, CircleHelp,
-  Cloud, FileDown, FileSpreadsheet, Home, LoaderCircle, LogOut, Menu, Plus,
+  Cloud, FileDown, FileSpreadsheet, Home, LoaderCircle, LogOut, Plus,
   Pencil, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Wallet, X,
 } from 'lucide-react'
 import './App.css'
@@ -17,6 +17,7 @@ import type { Budget, LearnedCorrection, User } from './lib/api'
 import { calculateTotals, duplicateCandidates, questionFilter } from './lib/accounting'
 import { assignCard, cardSummary, isCreditPurchase } from './lib/cards'
 import { toCsv } from './lib/csv'
+import { daysLeftInPeriod, formatDate } from './lib/dates'
 import { CardSettings, CreditBadge, DuesPanel, PaymentSelect } from './CreditCards'
 import { DeleteCategoryDialog } from './DeleteCategoryDialog'
 import { DuplicateDialog } from './DuplicateDialog'
@@ -59,6 +60,8 @@ type DuplicatePrompt = {
 const SESSION_CHECK_MS = 60_000
 const isCalendarDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value)
 const duplicateKey = (entry: { occurred_on: string; item: string; amount: number | null }) => `${entry.occurred_on}|${entry.item.trim().toLocaleLowerCase('en-IN')}|${entry.amount}`
+
+const CATEGORY_COLORS = ['#286c50', '#df9650', '#789c79', '#9c7658', '#b9c9b8', '#426b87', '#d2bd89']
 
 const money = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
@@ -190,6 +193,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
   const [budgets, setBudgets] = useState<Budget[]>([])
   const [cycleStart, setCycleStart] = useState(1)
   const [page, setPage] = useState<Page>('overview')
+  useEffect(() => { window.scrollTo(0, 0) }, [page])
   const [period, setPeriod] = useState<'month' | 'cycle'>('month')
   const [phrase, setPhrase] = useState('')
   const [preview, setPreview] = useState<PreviewEntry[]>([])
@@ -326,7 +330,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
       && item.occurred_on.startsWith(currentMonthKey)
       && (item.category === 'Salary' || normalize(item.item).includes('salary')),
   )
-  const daysRemaining = Math.max(1, Math.ceil((Date.parse(`${periodEnd}T00:00:00Z`) - Date.parse(`${toLocalDate(now)}T00:00:00Z`)) / 86400000) + 1)
+  const daysRemaining = daysLeftInPeriod(period, cycleStart, toLocalDate(now))
   const safePerDay = remaining / daysRemaining
   const latest = [...currentTransactions].sort((a, b) => b.occurred_on.localeCompare(a.occurred_on)).slice(0, 6)
 
@@ -996,7 +1000,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
   const analysisTotals = useMemo(() => calculateTotals(analysisTransactions), [analysisTransactions])
   const categoryOption = {
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c} · {d}%' },
-    color: ['#286c50', '#df9650', '#789c79', '#9c7658', '#b9c9b8', '#426b87', '#d2bd89'],
+    color: CATEGORY_COLORS,
     series: [{ type: 'pie', radius: ['55%', '78%'], avoidLabelOverlap: true, label: { show: false }, data: categoryChart }],
   }
   const analysisCategoryOption = {
@@ -1200,24 +1204,25 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
     </section>
   )
 
-  const navItems: Array<{ id: Page; label: string; icon: typeof Home }> = [
-    { id: 'overview', label: 'Overview', icon: Home },
-    { id: 'transactions', label: 'Transactions', icon: Wallet },
-    { id: 'analysis', label: 'Analysis', icon: BarChart3 },
-    { id: 'import', label: 'Import', icon: FileSpreadsheet },
-    { id: 'rules', label: 'Rules & learning', icon: Sparkles },
-    { id: 'settings', label: 'Settings', icon: Settings2 },
+  const navItems: Array<{ id: Page; label: string; short: string; icon: typeof Home }> = [
+    { id: 'overview', label: 'Overview', short: 'Home', icon: Home },
+    { id: 'transactions', label: 'Transactions', short: 'Ledger', icon: Wallet },
+    { id: 'analysis', label: 'Analysis', short: 'Analysis', icon: BarChart3 },
+    { id: 'import', label: 'Import', short: 'Import', icon: FileSpreadsheet },
+    { id: 'rules', label: 'Rules & learning', short: 'Rules', icon: Sparkles },
+    { id: 'settings', label: 'Settings', short: 'Settings', icon: Settings2 },
   ]
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
+        <div className="sidebar-inner">
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span><span className="brand-dot" /></div>
         <div className="side-label">YOUR MONEY</div>
         <nav className="side-nav">
-          {navItems.map(({ id, label, icon: Icon }) => (
+          {navItems.map(({ id, label, short, icon: Icon }) => (
             <button className={page === id ? 'nav-item active' : 'nav-item'} key={id} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>
-              <Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === 'rules' && corrections.length > 0 && <span className="nav-count">{corrections.length}</span>}
+              <Icon size={18} strokeWidth={1.8} /><span className="nav-label">{label}</span><span className="nav-short" aria-hidden="true">{short}</span>{id === 'rules' && corrections.length > 0 && <span className="nav-count">{corrections.length}</span>}
             </button>
           ))}
         </nav>
@@ -1229,24 +1234,25 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
           <button className="signout-button" aria-label="Sign out" title="Sign out" onClick={() => void handleLogout()}><LogOut size={15} /><span>Sign out</span></button>
           <div className="account-chip"><div className="avatar">{(user.email[0] ?? 'Y').toLocaleUpperCase()}</div><div><strong>{user.email}</strong><span>Private tracker</span></div><ShieldCheck size={15} /></div>
         </div>
+        </div>
       </aside>
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb"><span>PAISA</span><span>/</span><strong>{pageTitle[page]}</strong></div>
+          <div className="breadcrumb"><div className="brand-mark" aria-hidden="true">P</div><strong className="title-full">{pageTitle[page]}</strong><strong className="title-short">{navItems.find((item) => item.id === page)?.label}</strong></div>
           <div className="topbar-actions">
             <label className="period-select"><CalendarDays size={15} /><select value={period} onChange={(event) => setPeriod(event.target.value as 'month' | 'cycle')} aria-label="Reporting period">
               <option value="month">Calendar month</option><option value="cycle">Salary cycle</option>
             </select><ChevronDown size={13} /></label>
-            <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setPage(page === 'overview' ? 'transactions' : 'overview')}><Menu size={18} /></button>
+            <button className="icon-button mobile-signout" aria-label="Sign out" title="Sign out" onClick={() => void handleLogout()}><LogOut size={17} /></button>
           </div>
         </header>
 
-        <div className="content-wrap">
+        <div className="content-wrap" key={page}>
           {(activeMessage || errorMessage) && <div className={errorMessage ? 'toast toast-error' : 'toast'} role="status">{errorMessage || activeMessage}<button onClick={() => { setErrorMessage(''); setActiveMessage('') }} aria-label="Dismiss"><X size={14} /></button></div>}
           <div className="page-heading">
-            <div><div className="eyebrow">PERSONAL FINANCE · {period === 'month' ? 'CALENDAR MONTH' : 'SALARY CYCLE'}</div><h1>{pageTitle[page]}</h1><p>{periodStart} — {periodEnd} <span className="heading-dot" /> A quieter way to stay on top of it.</p></div>
-            <div className="heading-actions"><button className="button button-dark" onClick={() => setShowSalaryForm((visible) => !visible)}><Plus size={15} /> Add salary</button><button className="button button-outline" onClick={downloadReport}><FileDown size={15} /> Download report</button><button className="button button-outline" onClick={() => setPage('transactions')}><Wallet size={15} /> Transactions</button></div>
+            <div><h1>{pageTitle[page]}</h1><p>{period === 'month' ? 'This month' : 'This salary cycle'}: {formatDate(periodStart)} to {formatDate(periodEnd)}</p></div>
+            {page === 'overview' && <div className="heading-actions"><button className="button button-dark" onClick={() => setShowSalaryForm((visible) => !visible)}><Plus size={15} /> Add salary</button><button className="button button-outline" onClick={downloadReport}><FileDown size={15} /> Download report</button></div>}
           </div>
 
           {showSalaryForm && <section className="salary-editor">
@@ -1263,7 +1269,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
             <>
               {entryForm}
               {!hasCurrentMonthIncome && !salaryPromptDismissed && <section className="salary-prompt">
-                <div><strong>No salary recorded for {monthKeys.current}</strong><p>If salary is missing from this month’s imports, add it now or later using “Add salary” above.</p></div>
+                <div><strong>No salary recorded for {monthKeys.current}</strong><p>If salary is missing from this month’s imports, add it now or later using “Add salary” on this page.</p></div>
                 <button className="button button-dark compact" onClick={() => { setSalaryMonth(currentMonthKey); setShowSalaryForm(true) }}><Plus size={14} /> Add this month’s salary</button>
                 <button className="salary-dismiss" aria-label="Dismiss salary reminder" title="Dismiss" onClick={() => setSalaryPromptDismissed(true)}><X size={15} /></button>
               </section>}
@@ -1283,14 +1289,14 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
                   <PanelHeading title="Safe to spend" subtitle="At your current pace" />
                   <div className="safe-number">{money(safePerDay)}<span>/day</span></div>
                   <div className="safe-progress"><span style={{ width: `${Math.min(100, totals.income ? totals.spent / totals.income * 100 : 0)}%` }} /></div>
-                  <div className="safe-foot"><span>Spent {money(totals.spent)}</span><span>{daysRemaining} days left</span></div>
+                  <div className="safe-foot"><span>Spent {money(totals.spent)}</span><span>{daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left</span></div>
                   <div className="safe-note"><ShieldCheck size={15} /> Based on income recorded in this period, less spending, investments, and recorded savings.</div>
                 </section>
               </div>
               <div className="dashboard-grid second-row">
                 <section className="panel">
                   <PanelHeading title="Where it goes" subtitle="Expense categories" />
-                  {categoryChart.length ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the category view." />}><ReactECharts option={categoryOption} style={{ height: 230 }} notMerge /></Suspense> : <EmptyState title="No expenses yet" detail="Your category split will appear once you log spending." />}
+                  {categoryChart.length ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the category view." />}><ReactECharts option={categoryOption} style={{ height: 230 }} notMerge /><CategoryLegend items={categoryChart} /></Suspense> : <EmptyState title="No expenses yet" detail="Your category split will appear once you log spending." />}
                 </section>
                 <section className="panel">
                   <PanelHeading title="Recent activity" subtitle="Latest entries in this period" action={<button className="text-button" onClick={() => setPage('transactions')}>View all <ArrowUpRight size={13} /></button>} />
@@ -1376,7 +1382,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
               <div className="dashboard-grid">
                 <section className="panel"><PanelHeading title="Category split" subtitle="Expenses within the selected analysis filters" />
                   {analysisCategoryChart.length ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the category view." />}><ReactECharts option={analysisCategoryOption} style={{ height: 275 }} notMerge /></Suspense> : <EmptyState title="Nothing to chart yet" detail="Your category split will populate as you add expenses." />}
-                  {analysisCategoryChart.length > 0 && <div className="category-legend">{analysisCategoryChart.slice(0, 6).map((item) => <div key={item.name}><span>{item.name}</span><strong>{money(item.value)}</strong></div>)}</div>}
+                  {analysisCategoryChart.length > 0 && <CategoryLegend items={analysisCategoryChart} />}
                 </section>
                 <section className="panel"><PanelHeading title="Budget vs actual" subtitle={period === 'month' ? 'Calendar month budgets' : 'Salary-cycle budgets'} />
                   <BudgetActual transactions={analysisTransactions} budgets={budgets.filter((budget) => budget.period_type === (period === 'month' ? 'calendar_month' : 'salary_cycle'))} />
@@ -1476,7 +1482,7 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
               </section>
               <section className="panel settings-panel"><PanelHeading title="Your account" subtitle="Privacy and service configuration." />
                 <div className="privacy-callout"><ShieldCheck size={18} /><p><strong>Single-owner access</strong><span>The API accepts only the owner email and bcrypt password configured on the server. Database credentials are never sent to the browser.</span></p></div>
-                <div className="privacy-callout"><Cloud size={18} /><p><strong>PostgreSQL sync active</strong><span>Your entries are stored by your Docker-hosted PostgreSQL database for access across your devices.</span></p></div>
+                <div className="privacy-callout"><Cloud size={18} /><p><strong>PostgreSQL sync active</strong><span>Your entries are stored in the PostgreSQL database connected to this server, so they are the same on every device.</span></p></div>
               </section>
             </div>
           )}
@@ -1578,6 +1584,13 @@ function ChangePill({ current, previous, spending = false }: { current: number; 
   </span>
 }
 
+// The donut has no labels of its own, so the colours are explained here.
+function CategoryLegend({ items }: { items: Array<{ name: string; value: number }> }) {
+  return <ul className="category-legend">{items.map((item, index) => <li key={item.name}>
+    <i style={{ background: CATEGORY_COLORS[index % CATEGORY_COLORS.length] }} aria-hidden="true" /><span>{item.name}</span><strong>{money(item.value)}</strong>
+  </li>)}</ul>
+}
+
 function PanelHeading({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
   return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>
 }
@@ -1590,7 +1603,7 @@ function TransactionRows({ items, cards, onEdit, onDelete }: { cards: CreditCard
   return <div className="transaction-list">{items.map((item) => <div className={item.card_id && item.kind !== 'transfer' ? 'transaction-row credit-row' : 'transaction-row'} key={item.id}>
     <div className={`transaction-kind-icon ${item.kind}`}><TransactionIcon kind={item.kind} /></div>
     <div className="transaction-main"><strong>{item.item}</strong><span>{item.category ?? item.kind} <i /> {item.card_id ? 'card' : item.payment_mode ?? 'payment not specified'}</span><CreditBadge entry={item} cards={cards} /></div>
-    <span className="transaction-date">{item.occurred_on}</span>
+    <span className="transaction-date">{formatDate(item.occurred_on)}</span>
     <strong className={`transaction-amount ${item.kind === 'income' || item.kind === 'withdrawal' || item.kind === 'savings' ? 'positive' : ''}`}>{item.kind === 'income' || item.kind === 'withdrawal' || item.kind === 'savings' ? '+' : item.kind === 'expense' || item.kind === 'investment' ? '−' : ''}{money(item.amount)}</strong>
     <div className="row-actions"><button title="Edit transaction" aria-label={`Edit ${item.item}`} onClick={() => onEdit(item)}><Settings2 size={14} /></button><button title="Delete transaction" aria-label={`Delete ${item.item}`} onClick={() => onDelete(item)}><Trash2 size={14} /></button></div>
   </div>)}</div>
@@ -1635,21 +1648,21 @@ function EditableTransactionTable({
         const row = editing ? draft : item
         if (!row) return null
         return <tr key={item.id} className={[editing && 'ledger-editing', isCreditPurchase(item) && 'credit-row'].filter(Boolean).join(' ') || undefined}>
-          <td>{editing ? <input aria-label="Date" type="date" value={row.occurred_on} onChange={(event) => setDraft({ ...row, occurred_on: event.target.value })} /> : <time dateTime={item.occurred_on}>{item.occurred_on}</time>}</td>
-          <td>{editing ? <input aria-label="Item" value={row.item} onChange={(event) => setDraft({ ...row, item: event.target.value })} /> : <><strong>{item.item}</strong><small>{item.currency} · {item.source === 'import' ? 'Imported' : 'Manual'}</small></>}</td>
-          <td>{editing ? <select aria-label="Type" value={row.kind} onChange={(event) => {
+          <td className="cell-date" data-label="date">{editing ? <input aria-label="Date" type="date" value={row.occurred_on} onChange={(event) => setDraft({ ...row, occurred_on: event.target.value })} /> : <time dateTime={item.occurred_on}>{formatDate(item.occurred_on)}</time>}</td>
+          <td className="cell-item" data-label="item">{editing ? <input aria-label="Item" value={row.item} onChange={(event) => setDraft({ ...row, item: event.target.value })} /> : <><strong>{item.item}</strong><small>{item.currency} · {item.source === 'import' ? 'Imported' : 'Manual'}</small></>}</td>
+          <td className="cell-kind" data-label="kind">{editing ? <select aria-label="Type" value={row.kind} onChange={(event) => {
             const kind = event.target.value as TransactionKind
             const payment_mode = kind === 'transfer' && row.payment_mode === 'card' ? null : row.card_id && kind !== 'transfer' ? 'card' : row.payment_mode
             setDraft({ ...row, kind, payment_mode, category: kind === 'transfer' ? null : row.category })
           }}>{(['expense', 'income', 'investment', 'savings', 'withdrawal', 'transfer'] as TransactionKind[]).map((kind) => <option key={kind}>{kind}</option>)}</select> : <span className={`ledger-kind ${item.kind}`}>{item.kind}</span>}</td>
-          <td>{editing ? <select aria-label="Category" value={row.category ?? ''} disabled={row.kind === 'transfer'} onChange={(event) => setDraft({ ...row, category: event.target.value || null })}><option value="">Uncategorized</option>{categories.map((category) => <option key={category}>{category}</option>)}</select> : item.category ?? '—'}</td>
-          <td>{editing ? <>
+          <td className="cell-category" data-label="category">{editing ? <select aria-label="Category" value={row.category ?? ''} disabled={row.kind === 'transfer'} onChange={(event) => setDraft({ ...row, category: event.target.value || null })}><option value="">Uncategorized</option>{categories.map((category) => <option key={category}>{category}</option>)}</select> : item.category ?? '—'}</td>
+          <td className="cell-payment" data-label="payment">{editing ? <>
             <PaymentSelect label="Payment mode" mode={row.payment_mode} cardId={row.card_id} kind={row.kind} cards={cards} emptyLabel="Not set" onChange={(value) => setDraft({ ...row, ...value })} />
             {row.kind === 'transfer' && cards.length > 0 && <select aria-label="Bill paid to card" value={row.card_id ?? ''} onChange={(event) => setDraft({ ...row, card_id: event.target.value || null })}><option value="">Not a card bill</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.name}</option>)}</select>}
           </> : <>{item.card_id ? <CreditBadge entry={item} cards={cards} /> : item.payment_mode === 'card' ? 'debit card' : item.payment_mode ?? '—'}</>}</td>
-          <td className="amount-column">{editing ? <input aria-label="Amount" type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => setDraft({ ...row, amount: Number(event.target.value) })} /> : <strong>{money(item.amount)}</strong>}</td>
-          <td>{editing ? <input aria-label="Notes" value={row.notes ?? ''} onChange={(event) => setDraft({ ...row, notes: event.target.value || null })} /> : item.notes || '—'}</td>
-          <td><div className="ledger-actions">{editing ? <>
+          <td className="amount-column cell-amount" data-label="amount">{editing ? <input aria-label="Amount" type="number" min="0.01" step="0.01" value={row.amount} onChange={(event) => setDraft({ ...row, amount: Number(event.target.value) })} /> : <strong>{money(item.amount)}</strong>}</td>
+          <td className="cell-notes" data-label="notes">{editing ? <input aria-label="Notes" value={row.notes ?? ''} onChange={(event) => setDraft({ ...row, notes: event.target.value || null })} /> : item.notes || '—'}</td>
+          <td className="cell-actions" data-label="actions"><div className="ledger-actions">{editing ? <>
             <button className="row-save" title="Save row" aria-label="Save row" onClick={() => void save()} disabled={saving}>{saving ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}</button>
             <button title="Cancel editing" aria-label="Cancel editing" onClick={() => { setDraft(null); setError('') }}><X size={14} /></button>
           </> : <>
