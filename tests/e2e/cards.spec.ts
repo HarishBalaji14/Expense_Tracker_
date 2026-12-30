@@ -64,9 +64,15 @@ test('earlier card entries can be linked, filtered and are accessible', async ({
 test('phone: the dues tile and card settings fit', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await addCard(page)
-  for (const name of ['Settings', 'Overview']) {
+  // Linux and Android fall back to wider fonts than Windows, so check with one too.
+  await page.addStyleTag({ content: 'body, button, input, select, textarea { font-family: Verdana, "DejaVu Sans", sans-serif !important; }' })
+  for (const name of ['Settings', 'Overview', 'Transactions', 'Analysis', 'Import', 'Rules & learning']) {
     await nav(page, name)
-    await page.waitForTimeout(300)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 })
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width}px`).toBeLessThanOrEqual(1)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
   }
 })

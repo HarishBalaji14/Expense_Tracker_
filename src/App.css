@@ -377,7 +377,7 @@
   .settings-layout { grid-template-columns: 1fr; }.insight-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }.panel-toolbar { flex-direction: column; }
 }
 @media (max-width: 520px) {
-  .topbar { padding: 0 12px; }.breadcrumb { gap: 6px; }.breadcrumb strong { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.mobile-menu { display: inline-flex !important; }
+  .topbar { gap: 8px; padding: 0 12px; }.breadcrumb { min-width: 0; }.breadcrumb span { display: none; }.breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.topbar-actions { flex-shrink: 0; gap: 6px; }.mobile-menu { display: inline-flex !important; }
   .period-select { gap: 5px; padding: 7px; }.period-select select { font-size: 9px; max-width: 102px; }.content-wrap { padding: 21px 12px; }
   .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }.heading-actions { align-self: flex-end; flex-wrap: wrap; justify-content: flex-end; }.page-heading h1 { font-size: 29px; }
   .entry-card { padding: 14px; }.metric-card { min-height: 113px; padding: 11px; }.metric-value { font-size: 19px; }.metric-icon { height: 26px; right: 9px; top: 9px; width: 26px; }
