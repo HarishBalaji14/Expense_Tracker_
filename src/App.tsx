@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import './App.css'
 import './motion.css'
+import './design.css'
 import {
   addCategory, defaultCategories, deleteCategory, getCurrentUser, loadBudgets, loadCategories, loadCorrections,
   loadCycleStartDay, loadKeywordRules, loadSummary, loadTransactions, parseUnknownPhrase,
@@ -167,7 +168,6 @@ function App() {
     <main className="auth-page">
       <div className="auth-card">
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Paisa</span></div>
-        <div className="eyebrow">YOUR PRIVATE MONEY SPACE</div>
         <h1>Welcome back.</h1>
         <p>Sign in with the owner email and password configured for your private tracker. Your entries stay on your PostgreSQL server and sync across devices.</p>
         <form onSubmit={(event) => void handleSignIn(event)} className="auth-form">
@@ -1280,30 +1280,33 @@ function Tracker({ user, onSignedOut }: { user: User; onSignedOut: () => void })
 
           {page === 'overview' && (
             <>
+              <section className="statement" aria-label="This period at a glance">
+              <div className="metric-grid">
+                <MetricCard label="Spent" value={<CountUp value={totals.spent} format={money} />} detail={`${currentTransactions.filter((item) => item.kind === 'expense').length} expenses`} icon={<ArrowUpRight size={17} />} tone="rose" />
+                <MetricCard label="Investments + savings" value={<CountUp value={totals.invested + totals.saved} format={money} />} detail={`${money(totals.invested)} invested · ${money(totals.saved)} saved`} icon={<ArrowDownLeft size={17} />} tone="violet" />
+                <MetricCard label="Remaining" value={<CountUp value={remaining} format={money} />} detail="Income − spending − investments − savings" icon={<Wallet size={17} />} tone="green" />
+                <MetricCard label="Savings rate" value={<CountUp value={savingsRate} format={(rate) => `${Math.round(rate)}%`} />} detail={totals.income ? `Of ${money(totals.income)} income` : 'Add income to calculate'} icon={<BarChart3 size={17} />} tone="sand" />
+              </div>
+                <div className="flow-bar" role="img" aria-label={totals.income ? `Of ${money(totals.income)} income: ${money(totals.spent)} spent, ${money(totals.invested + totals.saved)} invested or saved, ${money(remaining)} remaining` : 'No income recorded yet'}>
+                  {totals.income > 0 && ([['spent', totals.spent], ['kept', totals.invested + totals.saved], ['left', remaining]] as const).map(([part, amount]) => <span key={part} className={`flow-${part}`} style={{ flexGrow: amount }} />)}
+                </div>
+                <div className="pace">
+                  <h2>Safe to spend</h2>
+                  <p className="safe-number"><CountUp value={safePerDay} format={money} /><span>a day</span></p>
+                  <p className="pace-note">For the {daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left, from the income recorded in this period.</p>
+                </div>
+              </section>
               {entryForm}
               {!hasCurrentMonthIncome && !salaryPromptDismissed && <section className="salary-prompt">
                 <div><strong>No salary recorded for {monthKeys.current}</strong><p>If salary is missing from this month’s imports, add it now or later using “Add salary” on this page.</p></div>
                 <button className="button button-dark compact" onClick={() => { setSalaryMonth(currentMonthKey); setShowSalaryForm(true) }}><Plus size={14} /> Add this month’s salary</button>
                 <button className="salary-dismiss" aria-label="Dismiss salary reminder" title="Dismiss" onClick={() => setSalaryPromptDismissed(true)}><X size={15} /></button>
               </section>}
-              <section className="metric-grid">
-                <MetricCard label="Spent" value={<CountUp value={totals.spent} format={money} />} detail={`${currentTransactions.filter((item) => item.kind === 'expense').length} expenses`} icon={<ArrowUpRight size={17} />} tone="rose" />
-                <MetricCard label="Investments + savings" value={<CountUp value={totals.invested + totals.saved} format={money} />} detail={`${money(totals.invested)} invested · ${money(totals.saved)} saved`} icon={<ArrowDownLeft size={17} />} tone="violet" />
-                <MetricCard label="Remaining" value={<CountUp value={remaining} format={money} />} detail="Income − spending − investments − savings" icon={<Wallet size={17} />} tone="green" />
-                <MetricCard label="Savings rate" value={<CountUp value={savingsRate} format={(rate) => `${Math.round(rate)}%`} />} detail={totals.income ? `Of ${money(totals.income)} income` : 'Add income to calculate'} icon={<BarChart3 size={17} />} tone="sand" />
-              </section>
               {cards.length > 0 && <DuesPanel cards={cards} transactions={ledgerTransactions} today={toLocalDate(now)} free={totals.income - totals.spent - totals.invested - totals.saved} hasIncome={totals.income > 0} onPay={payCardBill} />}
               <div className="dashboard-grid">
                 <section className="panel trend-panel">
                   <PanelHeading title="Spending trend" subtitle="Your monthly expenses" />
                   {ledgerTransactions.some((item) => item.kind === 'expense') ? <Suspense fallback={<EmptyState title="Loading chart" detail="Preparing the trend view." />}><ReactECharts option={trendOption} style={{ height: 245 }} notMerge /></Suspense> : <EmptyState title="Your trend starts here" detail="Add a few transactions to see your spending over time." />}
-                </section>
-                <section className="panel safe-panel">
-                  <PanelHeading title="Safe to spend" subtitle="At your current pace" />
-                  <div className="safe-number"><CountUp value={safePerDay} format={money} /><span>/day</span></div>
-                  <div className="safe-progress"><span style={{ width: `${Math.min(100, totals.income ? totals.spent / totals.income * 100 : 0)}%` }} /></div>
-                  <div className="safe-foot"><span>Spent {money(totals.spent)}</span><span>{daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left</span></div>
-                  <div className="safe-note"><ShieldCheck size={15} /> Based on income recorded in this period, less spending, investments, and recorded savings.</div>
                 </section>
               </div>
               <div className="dashboard-grid second-row">
