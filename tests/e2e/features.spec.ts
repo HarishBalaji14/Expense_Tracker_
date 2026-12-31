@@ -175,3 +175,10 @@ test('deletes a category and moves its entries', async ({ page }) => {
   const { transactions } = await (await page.request.get('/api/transactions')).json()
   expect(transactions[0].category).toBe('Personal')
 })
+
+test('New entry in the sidebar opens the entry box from another page', async ({ page }) => {
+  await page.goto('/')
+  await nav(page, 'Settings')
+  await page.getByRole('button', { name: 'New entry' }).click()
+  await expect(page.getByLabel('Describe a transaction')).toBeFocused()
+})

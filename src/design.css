@@ -1,0 +1,195 @@
+/* Hallmark · redesign: full · scope: app screen · theme: brand (Paisa green) · genre: modern-minimal */
+/* One continuous sheet, divided by space and rules. The one object to remember is the statement. */
+:root {
+  --sheet: oklch(98.8% .005 115);
+  --wash: oklch(96.2% .011 128);
+  --rule: oklch(90% .014 135);
+  --text: oklch(24% .025 155);
+  --quiet: oklch(48% .022 150);
+  --forest: oklch(31% .056 162);
+  --forest-deep: oklch(25% .048 162);
+  --on-forest: oklch(97% .012 130);
+  --on-forest-quiet: oklch(84% .035 140);
+  --lime: oklch(90% .085 122);
+  --amber: oklch(76% .12 65);
+  --mint: oklch(72% .085 155);
+  --font-display: Georgia, "Times New Roman", serif;
+}
+
+html, body { overflow-x: clip; }
+.app-shell, .main-content { background: var(--sheet); }
+.content-wrap { max-width: none; }
+.topbar { background: color-mix(in oklab, var(--sheet) 82%, transparent); border-bottom-color: transparent; }
+.app-shell.scrolled .topbar { border-bottom-color: var(--rule); box-shadow: none; }
+.page-heading { margin-bottom: 26px; }
+.page-heading h1 { color: var(--text); font-family: var(--font-display); font-size: 40px; letter-spacing: -.02em; line-height: 1.1; min-width: 0; overflow-wrap: break-word; }
+.page-heading p { color: var(--quiet); font-size: 14px; }
+
+.page-heading h1, .panel-heading h2, .dues-panel h2, .ask-content h2 { text-wrap: balance; }
+.pace .safe-number, .dues-figures strong, .statement .metric-value { font-variant-numeric: tabular-nums; }
+
+/* Sections, not boxes. */
+.panel, .ask-panel, .analysis-controls, .settings-panel, .entry-card { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 28px 0; }
+.panel, .ask-panel, .analysis-controls, .settings-panel { border-top: 1px solid var(--rule); }
+.panel-heading { margin-bottom: 18px; }
+.panel-heading h2, .dues-panel h2, .ask-content h2 { color: var(--text); font-family: var(--font-display); font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+.panel-heading p { color: var(--quiet); font-size: 13px; }
+.dashboard-grid { gap: 0; margin: 0; }
+.dashboard-grid.second-row { gap: 40px; border-top: 1px solid var(--rule); }
+.second-row > .panel { border-top: 0; }
+.dashboard-grid:has(> .trend-panel) { grid-template-columns: minmax(0, 1fr); }
+.dashboard-grid:not(.second-row):not(:has(> .trend-panel)) { column-gap: 40px; }
+.settings-panel > .button { justify-self: start; }
+.dues-card .budget-bar { background: var(--rule); }
+.chart-wide, .month-comparison-panel, .pivot-panel, .dues-panel, .insights-section { margin: 0; }
+
+/* The composer is the one raised thing: it is where you type. */
+.entry-card { background: var(--wash); border-radius: 22px; margin: 0 0 8px; padding: 22px 24px; }
+.entry-card textarea { border-color: transparent; border-radius: 14px; font-size: 16px; }
+.entry-heading h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; }
+.entry-icon { background: transparent; }
+
+/* The statement. */
+.statement { background: var(--forest); border-radius: 26px; color: var(--on-forest); margin-bottom: 22px; padding: 30px 32px 28px; }
+.statement .metric-grid { column-gap: 28px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; row-gap: 22px; }
+.statement .metric-card { background: transparent; border: 0; border-radius: 0; min-height: 0; padding: 0; }
+.statement .metric-card:nth-child(3) { grid-column: 1 / -1; order: -1; }
+.statement .metric-icon { display: none; }
+.statement .metric-label { color: var(--on-forest-quiet); font-size: 14px; margin-bottom: 6px; }
+.statement .metric-value { color: var(--on-forest); font-family: var(--font-display); font-size: 28px; }
+.statement .metric-detail { color: var(--on-forest-quiet); font-size: 13px; }
+.statement .metric-card:nth-child(3) .metric-value { font-size: clamp(46px, 8vw, 76px); letter-spacing: -.03em; line-height: 1; }
+/* Each figure's swatch is its segment in the bar. */
+.statement .metric-card:nth-child(-n+3) .metric-label::before { border-radius: 3px; content: ""; display: inline-block; height: 10px; margin-right: 8px; width: 10px; }
+.statement .metric-card:nth-child(1) .metric-label::before { background: var(--amber); }
+.statement .metric-card:nth-child(2) .metric-label::before { background: var(--mint); }
+.statement .metric-card:nth-child(3) .metric-label::before { background: var(--lime); }
+.flow-bar { background: var(--forest-deep); border-radius: 99px; display: flex; gap: 3px; height: 14px; margin: 26px 0 0; overflow: hidden; order: 0; }
+.flow-bar span { flex-basis: 0; min-width: 0; }
+.flow-spent { background: var(--amber); }
+.flow-kept { background: var(--mint); }
+.flow-left { background: var(--lime); }
+.pace { align-items: baseline; border-top: 1px solid color-mix(in oklab, var(--on-forest) 16%, transparent); display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 24px; padding-top: 18px; }
+.pace h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.pace .safe-number { color: var(--lime); font-family: var(--font-display); font-size: 30px; margin: 0; }
+.pace .safe-number span { color: var(--on-forest-quiet); font-size: 14px; }
+.pace-note { color: var(--on-forest-quiet); font-size: 13px; margin: 0; }
+
+/* Figures elsewhere: a single ruled line of columns. */
+.compact-metrics { border-top: 1px solid var(--rule); gap: 0; margin: 0; }
+.compact-metrics .metric-card { background: transparent; border: 0; border-left: 1px solid var(--rule); border-radius: 0; min-height: 0; padding: 22px 18px; }
+.compact-metrics .metric-card:first-child { border-left: 0; padding-left: 0; }
+.compact-metrics .metric-icon { display: none; }
+.compact-metrics .metric-value { font-family: var(--font-display); font-size: 30px; }
+
+.dues-figures { gap: 0; }
+.dues-figures > div, .dues-figures > div.dues-owed, .comparison-totals > div { background: transparent; border: 0; border-left: 1px solid var(--rule); border-radius: 0; padding: 4px 20px; }
+.dues-figures > div:first-child, .comparison-totals > div:first-child { border-left: 0; padding-left: 0; }
+.dues-figures > div.dues-owed span::before { background: var(--amber); border-radius: 3px; content: ""; display: inline-block; height: 10px; margin-right: 8px; width: 10px; }
+.dues-figures strong { font-family: var(--font-display); font-size: 28px; }
+.dues-card { background: var(--wash); border: 0; border-radius: 18px; margin-top: 20px; padding: 18px 20px; }
+
+.heatmap-month, .insight-card, .empty-inline { background: transparent; border: 0; border-radius: 0; padding-left: 0; }
+.insight-card { border-top: 2px solid var(--forest); padding-right: 0; }
+.insight-dot { display: none; }
+.insight-card strong { font-size: 14px; }
+.insight-card p { font-size: 13px; }
+.ask-panel { gap: 16px; margin: 0; }
+.ask-icon { background: var(--wash); border-radius: 99px; }
+.category-chips span { background: var(--wash); border-color: transparent; }
+.transaction-row { border-color: var(--rule); min-height: 60px; }
+.transaction-kind-icon { border-radius: 99px; }
+.ledger-table th { background: transparent; color: var(--quiet); letter-spacing: 0; }
+.data-table th { background: var(--sheet); letter-spacing: 0; text-transform: none; }
+.drop-zone { background: var(--wash); border-color: var(--rule); border-radius: 20px; padding: 44px 20px; }
+.privacy-callout { background: transparent; border-radius: 0; padding-left: 0; }
+.button { border-radius: 99px; padding: 0 17px; }
+.page-footer { border-color: var(--rule); letter-spacing: 0; }
+
+/* Settings and rules: the subject on the left, its controls on the right. */
+.settings-layout { gap: 0; grid-template-columns: minmax(0, 1fr); }
+.card-settings { grid-column: auto; }
+@media (min-width: 1000px) and (max-width: 1179px) {
+  .settings-layout > .settings-panel { column-gap: 40px; display: grid; grid-template-columns: 250px minmax(0, 1fr); align-content: start; }
+  .settings-layout > .settings-panel > * { grid-column: 2; min-width: 0; }
+  .settings-layout > .settings-panel > .panel-heading { grid-column: 1; grid-row: 1 / span 20; }
+}
+
+/* Wide screens: two sections to a row. */
+@media (min-width: 1180px) {
+  .content-wrap { align-content: start; column-gap: 40px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .content-wrap > * { grid-column: 1 / -1; min-width: 0; }
+
+  /* The statement and Quick entry each take a whole row. */
+  .statement .metric-grid { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); }
+  .statement .metric-card:nth-child(3) { grid-column: auto; }
+  .entry-card textarea { min-height: 96px; }
+
+  .content-wrap > .dues-panel { grid-column: span 6; }
+  .content-wrap > .dues-panel + .dashboard-grid { align-content: start; grid-column: span 6; }
+
+  .content-wrap > .chart-wide { grid-column: span 6; }
+  .content-wrap > .chart-wide ~ .chart-wide ~ .chart-wide { grid-column: 1 / -1; }
+
+  .content-wrap > .settings-layout { columns: 2; column-gap: 40px; display: block; }
+  .settings-layout > .settings-panel { break-inside: avoid; }
+}
+
+/* The sidebar. */
+.glance, .new-entry { display: none; }
+@media (min-width: 781px) {
+  .sidebar { background: linear-gradient(180deg, var(--forest), var(--forest-deep)); }
+  .new-entry { align-items: center; background: color-mix(in oklab, var(--on-forest) 9%, transparent); border: 1px solid color-mix(in oklab, var(--on-forest) 16%, transparent); border-radius: 14px; color: var(--on-forest); display: flex; flex: none; font-size: 14px; font-weight: 600; gap: 9px; justify-content: center; margin: 30px 0 20px; min-height: 46px; }
+  .new-entry:hover { background: color-mix(in oklab, var(--on-forest) 16%, transparent); }
+  .side-nav .nav-item { border-radius: 14px; color: var(--on-forest-quiet); padding: 0 8px; }
+  .side-nav .nav-item svg { background: color-mix(in oklab, var(--on-forest) 9%, transparent); border-radius: 10px; box-sizing: content-box; flex: none; padding: 7px; }
+  .side-nav .nav-item:hover { background: color-mix(in oklab, var(--on-forest) 7%, transparent); color: var(--on-forest); }
+  .side-nav .nav-item.active { background: transparent; color: var(--forest-deep); }
+  .side-nav .nav-item.active svg { background: var(--forest); color: var(--lime); }
+  .side-nav .nav-item.active span:nth-child(2) { font-weight: 700; }
+  .nav-indicator { background: var(--lime); border-radius: 14px; }
+  .sidebar-bottom { padding-top: 24px; }
+  .glance { background: color-mix(in oklab, var(--on-forest) 7%, transparent); border-radius: 18px; display: grid; gap: 6px; margin-bottom: 16px; padding: 16px; }
+  .glance-label, .glance-note { color: var(--on-forest-quiet); font-size: 12px; }
+  .glance-figure { color: var(--lime); font-family: var(--font-display); font-size: 26px; font-variant-numeric: tabular-nums; font-weight: 500; overflow-wrap: anywhere; }
+  .glance-figure.over { color: var(--amber); }
+  .glance-bar { background: var(--forest-deep); border-radius: 99px; display: flex; gap: 2px; height: 7px; overflow: hidden; }
+  .glance-bar span { flex-basis: 0; min-width: 0; }
+  .account-chip { border-top: 0; padding: 0 2px; }
+  .account-chip > div:nth-child(2) { flex: 1; }
+  .account-chip .signout-button { border-radius: 10px; flex: none; height: 36px; justify-content: center; margin: 0; width: 36px; }
+  .account-chip .signout-button:hover { background: color-mix(in oklab, var(--on-forest) 10%, transparent); color: var(--on-forest); }
+}
+
+/* Signing in. */
+.auth-page { background: var(--forest); }
+.auth-card { background: var(--sheet); border: 0; border-radius: 28px; box-shadow: 0 30px 70px color-mix(in oklab, var(--forest-deep) 60%, transparent); }
+.auth-card h1 { font-family: var(--font-display); margin-top: 0; overflow-wrap: break-word; min-width: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .statement { animation: rise .5s var(--ease-ios) backwards; }
+  .flow-bar { animation: flow .9s var(--ease-ios) .2s backwards; transform-origin: left; }
+}
+@keyframes flow { from { transform: scaleX(0); } }
+
+@media (max-width: 780px) {
+  .page-heading h1 { font-size: 32px; }
+  /* Room for both row buttons, so Edit does not sit on the amount. */
+  .transaction-row { grid-template-columns: 29px minmax(65px, 1fr) auto auto; }
+  .statement { border-radius: 22px; padding: 22px 18px 20px; }
+  .statement .metric-grid { column-gap: 14px; }
+  .statement .metric-value { font-size: 21px; }
+  .statement .metric-label { font-size: 12px; }
+  .statement .metric-detail { font-size: 12px; }
+  .entry-card { border-radius: 20px; padding: 18px 14px; }
+  .panel, .ask-panel, .analysis-controls, .settings-panel { padding: 24px 0; }
+  .dashboard-grid.second-row { gap: 0; }
+  .second-row > .panel + .panel { border-top: 1px solid var(--rule); }
+  .dues-figures > div, .dues-figures > div.dues-owed, .comparison-totals > div { border-left: 0; border-top: 1px solid var(--rule); padding: 12px 0; }
+  .dues-figures > div:first-child { border-top: 0; }
+  .compact-metrics .metric-card { padding: 16px 12px; }
+  .compact-metrics .metric-card:nth-child(odd) { border-left: 0; padding-left: 0; }
+}
+
+:is(button, a, summary, input, select, textarea):focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+.sidebar button:focus-visible { outline-color: var(--lime); }
